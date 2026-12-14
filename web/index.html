@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AddFormer · 微型 Transformer 加法实验室</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="frame topbar-inner">
+      <a class="brand" href="#lab">
+        <img src="mark.svg" alt="">
+        <div>
+          <strong>AddFormer</strong>
+          <span>微型 Transformer 加法实验室</span>
+        </div>
+      </a>
+      <nav class="topnav" aria-label="主导航">
+        <a href="#lab" data-nav="lab"><i data-i="Layers"></i><span>逐位看懂原理</span></a>
+        <a href="#compare" data-nav="compare"><i data-i="GitCompareArrows"></i><span>模型同屏打擂台</span></a>
+        <a href="#research" data-nav="research"><i data-i="ChartNoAxesCombined"></i><span>实验发现与数据</span></a>
+      </nav>
+      <div class="toptools">
+        <span class="status-pill" id="status"><i></i>本地 WASM/CPU · 零联网</span>
+        <button class="icon-btn" type="button" data-act="help" title="原理与使用指南" aria-label="原理与使用指南"><i data-i="CircleHelp"></i></button>
+        <button class="icon-btn" type="button" data-act="full" title="全屏演示" aria-label="全屏演示"><i data-i="Maximize"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="frame main-wrap">
+    <section id="lab">
+      <div class="lab-top-grid">
+        <form class="panel control-bar" id="equation">
+          <div class="bar-head">
+            <div>
+              <h1>让 4 层小模型现场做加法</h1>
+              <p class="lead">模型只学习过 <strong>1 至 6 位数</strong>的加法。输入任意两个整数，逐位观察它怎么看懂进位并写出答案。</p>
+            </div>
+            <button class="ghost-btn" type="button" data-act="random"><i data-i="Shuffle"></i>换一题</button>
+          </div>
+          <div class="eq-row">
+            <label class="field">
+              <span>加数 A（1–20 位）</span>
+              <input id="a" inputmode="numeric" value="35847" maxlength="24" autocomplete="off" spellcheck="false">
+            </label>
+            <span class="op-plus" aria-hidden="true">+</span>
+            <label class="field">
+              <span>加数 B（1–20 位）</span>
+              <input id="b" inputmode="numeric" value="27635" maxlength="24" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field model-field">
+              <span>推理模型 <button class="seed-chip" type="button" data-act="config" title="切换训练随机种子"><i data-i="Settings2"></i><em id="seedText">种子 1214</em></button></span>
+              <div class="select-wrap">
+                <b id="badge">J</b>
+                <select id="model" aria-label="推理模型"></select>
+                <i data-i="ChevronDown"></i>
+              </div>
+            </label>
+            <button class="cta-btn" id="run" type="submit"><i data-i="Play"></i>开始推理</button>
+          </div>
+          <div class="presets-row">
+            <span class="muted">快速试一题：</span>
+            <button type="button" class="preset-btn" data-preset="default">五位进位 35847+27635</button>
+            <button type="button" class="preset-btn" data-preset="chain">连续进位 199999+100001</button>
+            <button type="button" class="preset-btn" data-preset="long12">十二位外推</button>
+            <button type="button" class="preset-btn" data-preset="long20">二十位极限</button>
+          </div>
+        </form>
+
+        <aside class="panel result-card" id="answer" aria-live="polite">
+          <div class="muted">正在载入本地模型…</div>
+        </aside>
+      </div>
+
+      <section class="panel stage-panel" id="stagePanel">
+        <div class="stage-toolbar">
+          <div class="play-controls">
+            <button type="button" class="tool-btn" data-act="prev" aria-label="上一步" title="上一步"><i data-i="StepBack"></i><span>上一步</span></button>
+            <button type="button" class="tool-btn primary-soft" data-act="play" aria-label="自动播放"><i data-i="Play"></i><span>自动播放</span></button>
+            <button type="button" class="tool-btn" data-act="next" aria-label="下一步" title="下一步"><span>下一步</span><i data-i="StepForward"></i></button>
+            <button type="button" class="tool-btn" data-act="speed" title="切换播放速度">1×</button>
+            <input type="range" id="seek" min="1" max="6" value="1" aria-label="当前生成步骤">
+            <output id="counter" class="mono">1 / 6</output>
+          </div>
+          <div class="step-pills" id="stepPills" aria-label="点击跳转到指定步骤"></div>
+        </div>
+
+        <div class="narration" id="narration" aria-live="polite"></div>
+
+        <div class="stage-grid">
+          <div class="arc-column">
+            <div class="arc-wrap">
+              <svg id="arcSvg" role="img" aria-label="当前步骤注意力连线图"></svg>
+            </div>
+            <div class="legend-bar" id="arcLegend">
+              <span class="legend-item"><i class="swatch amber"></i><strong>橙框</strong> = 当前站位（正准备写下一个字）</span>
+              <span class="legend-item"><i class="swatch teal"></i><strong>青蓝框 / 粗线</strong> = 注意力最盯住的输入数字</span>
+              <span class="legend-item"><i class="swatch green"></i><strong>绿框</strong> = 这一步决定写出的字</span>
+              <span class="legend-item"><i class="swatch red"></i><strong>红叉</strong> = 被你手动蒙住的输入数字</span>
+            </div>
+          </div>
+
+          <aside class="side-column">
+            <div class="side-card">
+              <div class="side-head">
+                <h3>选哪一双“眼睛”来看？</h3>
+                <button type="button" class="text-btn" data-act="besthead"><i data-i="Sparkles"></i>自动找最关键的头</button>
+              </div>
+              <div class="picker-row">
+                <span>网络层</span>
+                <div class="btn-group" id="layerBtns"></div>
+              </div>
+              <div class="picker-row">
+                <span>注意力头</span>
+                <div class="btn-group" id="headBtns"></div>
+              </div>
+              <p class="hint-text" id="headHint">小提示：点左侧图里的任意输入数字，可以选中它来做“蒙眼实验”。</p>
+            </div>
+
+            <div class="side-card probe-card" id="probeCard">
+              <div class="side-head">
+                <h3>✂ 蒙住数字做实验</h3>
+                <span class="mini-badge">因果干预</span>
+              </div>
+              <p class="probe-target" id="probeTargetDesc">点击左侧任意输入数字即可选定实验目标。</p>
+              <button type="button" class="probe-btn" id="maskBtn" data-act="mask">✂ 蒙住它看看答案怎么变</button>
+              <div class="probe-impact" id="probeImpact" hidden></div>
+            </div>
+
+            <div class="side-card">
+              <div class="side-head">
+                <h3>这一步最想写的 5 个符号</h3>
+              </div>
+              <div class="top5-list" id="top5List"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="panel drawer-panel" id="drawer">
+        <div class="drawer-tabs" role="tablist" aria-label="深入解析视图">
+          <button type="button" role="tab" aria-selected="true" data-sub="carry"><i data-i="Calculator"></i>人算竖式 vs AI 接龙</button>
+          <button type="button" role="tab" aria-selected="false" data-sub="breakdown"><i data-i="Cpu"></i>Transformer 内部 4 步拆解</button>
+          <button type="button" role="tab" aria-selected="false" data-sub="matrix"><i data-i="Table2"></i>完整注意力矩阵</button>
+        </div>
+        <div class="drawer-body">
+          <div id="sub-carry" role="tabpanel"></div>
+          <div id="sub-breakdown" role="tabpanel" hidden></div>
+          <div id="sub-matrix" role="tabpanel" hidden></div>
+        </div>
+      </section>
+    </section>
+
+    <section id="compare" hidden></section>
+    <section id="research" hidden></section>
+
+    <footer class="foot">
+      <span>AddFormer · 基于 Transformer 的整数加法器设计与探究（1–6 位训练 → 20 位外推）</span>
+      <button type="button" class="text-btn" data-act="help">实验原理与答辩指南 <i data-i="ArrowUpRight"></i></button>
+    </footer>
+  </main>
+
+  <div class="shade" id="shade" hidden>
+    <section role="dialog" aria-modal="true" aria-labelledby="modalTitle" class="panel modal">
+      <div class="modal-head">
+        <h2 id="modalTitle"></h2>
+        <button type="button" class="icon-btn" data-act="close" aria-label="关闭"><i data-i="X"></i></button>
+      </div>
+      <div id="modalBody"></div>
+    </section>
+  </div>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="icons.js"></script>
+  <script src="data.js"></script>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
