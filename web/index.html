@@ -4,79 +4,136 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>AddFormer · 微型 Transformer 加法实验室</title>
+  <title>AddFormer · AI 加法外推实验演示台</title>
   <link rel="icon" href="mark.svg">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="frame topbar-inner">
-      <a class="brand" href="#lab">
+      <a class="brand" href="#arena">
         <img src="mark.svg" alt="">
         <div>
           <strong>AddFormer</strong>
-          <span>微型 Transformer 加法实验室</span>
+          <span>AI 加法外推实验演示台</span>
         </div>
       </a>
       <nav class="topnav" aria-label="主导航">
-        <a href="#lab" data-nav="lab"><i data-i="Layers"></i><span>逐位看懂原理</span></a>
-        <a href="#compare" data-nav="compare"><i data-i="GitCompareArrows"></i><span>模型同屏打擂台</span></a>
-        <a href="#research" data-nav="research"><i data-i="ChartNoAxesCombined"></i><span>实验发现与数据</span></a>
+        <a href="#arena" data-nav="arena"><i data-i="GitCompareArrows"></i><span>现场算题对比</span></a>
+        <a href="#steps" data-nav="steps"><i data-i="Calculator"></i><span>逐位算题演示</span></a>
+        <a href="#results" data-nav="results"><i data-i="ChartNoAxesCombined"></i><span>实验数据与结论</span></a>
       </nav>
       <div class="toptools">
-        <span class="status-pill" id="status"><i></i>本地 WASM/CPU · 零联网</span>
-        <button class="icon-btn" type="button" data-act="help" title="原理与使用指南" aria-label="原理与使用指南"><i data-i="CircleHelp"></i></button>
+        <span class="status-pill" id="status"><i></i>本地离线计算 · 零联网</span>
+        <button class="seed-chip" type="button" data-act="config" title="切换训练随机种子" aria-label="切换训练随机种子"><i data-i="Settings2"></i><em id="seedText">种子 1214</em></button>
+        <button class="icon-btn" type="button" data-act="help" title="答辩演示指南" aria-label="答辩演示指南"><i data-i="CircleHelp"></i></button>
         <button class="icon-btn" type="button" data-act="full" title="全屏演示" aria-label="全屏演示"><i data-i="Maximize"></i></button>
       </div>
     </div>
   </header>
 
   <main class="frame main-wrap">
-    <section id="lab">
-      <div class="lab-top-grid">
-        <form class="panel control-bar" id="equation">
+    <!-- Tab 1: 现场算题对比（默认首页） -->
+    <section id="arena">
+      <form class="panel arena-bar" id="arenaForm">
+        <div class="bar-head">
+          <div>
+            <h1>只学过 1–6 位加法，AI 能算出 12 位、20 位吗？</h1>
+            <p class="lead">所有模型在训练时都只见过 <strong>1 到 6 位</strong>加法题。输入任意长整数，同屏对比不同改进方案的实测结果。</p>
+          </div>
+          <button class="ghost-btn" type="button" data-act="random12"><i data-i="Shuffle"></i>随机 12 位题</button>
+        </div>
+
+        <div class="eq-row">
+          <label class="field">
+            <span>加数 A（1–20 位）</span>
+            <input id="aa" inputmode="numeric" value="384729104856" maxlength="24" autocomplete="off" spellcheck="false">
+          </label>
+          <span class="op-plus" aria-hidden="true">+</span>
+          <label class="field">
+            <span>加数 B（1–20 位）</span>
+            <input id="ab" inputmode="numeric" value="619283746519" maxlength="24" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field range-field">
+            <span>对比模型组</span>
+            <div class="select-wrap plain-select">
+              <select id="arenaRange" aria-label="对比模型组">
+                <option value="ABDJ">核心 4 组（A / B / D / J · 推荐截图）</option>
+                <option value="ABDGJ">进阶 5 组（A / B / D / G / J）</option>
+                <option value="DEFG">补零对照（D / E / F / G）</option>
+                <option value="DFJK">缩放与预留对照（D / F / J / K）</option>
+                <option value="ABCDEFGHIJK">全部 11 组模型（A–K）</option>
+              </select>
+              <i data-i="ChevronDown"></i>
+            </div>
+          </label>
+          <button class="cta-btn" id="arenaRun" type="submit"><i data-i="Play"></i>开始同屏计算</button>
+        </div>
+
+        <div class="presets-row">
+          <span class="muted">一键切换演示题：</span>
+          <button type="button" class="preset-btn" data-apreset="base5">5 位训练内（35847+27635）</button>
+          <button type="button" class="preset-btn" data-apreset="carry6">6 位连环进位（199999+100001）</button>
+          <button type="button" class="preset-btn active" data-apreset="ext12">12 位外推（默认推荐）</button>
+          <button type="button" class="preset-btn" data-apreset="ext15">15 位超长外推</button>
+          <button type="button" class="preset-btn" data-apreset="ext20">20 位极限挑战</button>
+        </div>
+      </form>
+
+      <div class="panel truth-bar" id="arenaSummary" aria-live="polite">
+        <div class="muted">正在载入本地模型权重…</div>
+      </div>
+
+      <div class="arena-grid" id="arenaCards"></div>
+    </section>
+
+    <!-- Tab 2: 逐位算题演示 -->
+    <section id="steps" hidden>
+      <div class="steps-top-grid">
+        <form class="panel control-bar" id="stepForm">
           <div class="bar-head">
             <div>
-              <h1>让 4 层小模型现场做加法</h1>
-              <p class="lead">模型只学习过 <strong>1 至 6 位数</strong>的加法。输入任意两个整数，逐位观察它怎么看懂进位并写出答案。</p>
+              <h1>看看 AI 是怎么一位一位写出答案的</h1>
+              <p class="lead">对照小学列竖式，直观比较模型按什么顺序吐字、哪一步算对或算错。</p>
             </div>
-            <button class="ghost-btn" type="button" data-act="random"><i data-i="Shuffle"></i>换一题</button>
           </div>
+
           <div class="eq-row">
             <label class="field">
               <span>加数 A（1–20 位）</span>
-              <input id="a" inputmode="numeric" value="35847" maxlength="24" autocomplete="off" spellcheck="false">
+              <input id="sa" inputmode="numeric" value="35847" maxlength="24" autocomplete="off" spellcheck="false">
             </label>
             <span class="op-plus" aria-hidden="true">+</span>
             <label class="field">
               <span>加数 B（1–20 位）</span>
-              <input id="b" inputmode="numeric" value="27635" maxlength="24" autocomplete="off" spellcheck="false">
+              <input id="sb" inputmode="numeric" value="27635" maxlength="24" autocomplete="off" spellcheck="false">
             </label>
             <label class="field model-field">
-              <span>推理模型 <button class="seed-chip" type="button" data-act="config" title="切换训练随机种子"><i data-i="Settings2"></i><em id="seedText">种子 1214</em></button></span>
+              <span>演示模型</span>
               <div class="select-wrap">
-                <b id="badge">J</b>
-                <select id="model" aria-label="推理模型"></select>
+                <b id="sBadge">J</b>
+                <select id="sModel" aria-label="演示模型"></select>
                 <i data-i="ChevronDown"></i>
               </div>
             </label>
-            <button class="cta-btn" id="run" type="submit"><i data-i="Play"></i>开始推理</button>
+            <button class="cta-btn" id="stepRun" type="submit"><i data-i="Play"></i>开始演示</button>
           </div>
+
           <div class="presets-row">
             <span class="muted">快速试一题：</span>
-            <button type="button" class="preset-btn" data-preset="default">五位进位 35847+27635</button>
-            <button type="button" class="preset-btn" data-preset="chain">连续进位 199999+100001</button>
-            <button type="button" class="preset-btn" data-preset="long12">十二位外推</button>
-            <button type="button" class="preset-btn" data-preset="long20">二十位极限</button>
+            <button type="button" class="preset-btn" data-spreset="base5">5 位进位（35847+27635）</button>
+            <button type="button" class="preset-btn" data-spreset="carry6">6 位连环进位</button>
+            <button type="button" class="preset-btn" data-spreset="ext12">12 位外推</button>
+            <button type="button" class="preset-btn" data-spreset="ext15">15 位超长外推</button>
           </div>
         </form>
 
-        <aside class="panel result-card" id="answer" aria-live="polite">
-          <div class="muted">正在载入本地模型…</div>
+        <aside class="panel result-card" id="stepAnswer" aria-live="polite">
+          <div class="muted">正在等待演示数据…</div>
         </aside>
       </div>
 
-      <section class="panel stage-panel" id="stagePanel">
+      <section class="panel stage-panel" id="stepStage">
         <div class="stage-toolbar">
           <div class="play-controls">
             <button type="button" class="tool-btn" data-act="prev" aria-label="上一步" title="上一步"><i data-i="StepBack"></i><span>上一步</span></button>
@@ -89,78 +146,23 @@
           <div class="step-pills" id="stepPills" aria-label="点击跳转到指定步骤"></div>
         </div>
 
-        <div class="narration" id="narration" aria-live="polite"></div>
+        <div class="narration" id="stepNarration" aria-live="polite"></div>
 
-        <div class="stage-grid">
-          <div class="arc-column">
-            <div class="arc-wrap">
-              <svg id="arcSvg" role="img" aria-label="当前步骤注意力连线图"></svg>
-            </div>
-            <div class="legend-bar" id="arcLegend">
-              <span class="legend-item"><i class="swatch amber"></i><strong>橙框</strong> = 当前站位（正准备写下一个字）</span>
-              <span class="legend-item"><i class="swatch teal"></i><strong>青蓝框 / 粗线</strong> = 注意力最盯住的输入数字</span>
-              <span class="legend-item"><i class="swatch green"></i><strong>绿框</strong> = 这一步决定写出的字</span>
-              <span class="legend-item"><i class="swatch red"></i><strong>红叉</strong> = 被你手动蒙住的输入数字</span>
-            </div>
-          </div>
-
-          <aside class="side-column">
-            <div class="side-card">
-              <div class="side-head">
-                <h3>选哪一双“眼睛”来看？</h3>
-                <button type="button" class="text-btn" data-act="besthead"><i data-i="Sparkles"></i>自动找最关键的头</button>
-              </div>
-              <div class="picker-row">
-                <span>网络层</span>
-                <div class="btn-group" id="layerBtns"></div>
-              </div>
-              <div class="picker-row">
-                <span>注意力头</span>
-                <div class="btn-group" id="headBtns"></div>
-              </div>
-              <p class="hint-text" id="headHint">小提示：点左侧图里的任意输入数字，可以选中它来做“蒙眼实验”。</p>
-            </div>
-
-            <div class="side-card probe-card" id="probeCard">
-              <div class="side-head">
-                <h3>✂ 蒙住数字做实验</h3>
-                <span class="mini-badge">因果干预</span>
-              </div>
-              <p class="probe-target" id="probeTargetDesc">点击左侧任意输入数字即可选定实验目标。</p>
-              <button type="button" class="probe-btn" id="maskBtn" data-act="mask">✂ 蒙住它看看答案怎么变</button>
-              <div class="probe-impact" id="probeImpact" hidden></div>
-            </div>
-
-            <div class="side-card">
-              <div class="side-head">
-                <h3>这一步最想写的 5 个符号</h3>
-              </div>
-              <div class="top5-list" id="top5List"></div>
-            </div>
-          </aside>
+        <div class="steps-visual-grid">
+          <div class="sub-card" id="verticalCard"></div>
+          <div class="sub-card" id="streamCard"></div>
         </div>
       </section>
 
-      <section class="panel drawer-panel" id="drawer">
-        <div class="drawer-tabs" role="tablist" aria-label="深入解析视图">
-          <button type="button" role="tab" aria-selected="true" data-sub="carry"><i data-i="Calculator"></i>人算竖式 vs AI 接龙</button>
-          <button type="button" role="tab" aria-selected="false" data-sub="breakdown"><i data-i="Cpu"></i>Transformer 内部 4 步拆解</button>
-          <button type="button" role="tab" aria-selected="false" data-sub="matrix"><i data-i="Table2"></i>完整注意力矩阵</button>
-        </div>
-        <div class="drawer-body">
-          <div id="sub-carry" role="tabpanel"></div>
-          <div id="sub-breakdown" role="tabpanel" hidden></div>
-          <div id="sub-matrix" role="tabpanel" hidden></div>
-        </div>
-      </section>
+      <section class="panel intuition-panel" id="intuitionBox"></section>
     </section>
 
-    <section id="compare" hidden></section>
-    <section id="research" hidden></section>
+    <!-- Tab 3: 实验数据与结论 -->
+    <section id="results" hidden></section>
 
     <footer class="foot">
-      <span>AddFormer · 基于 Transformer 的整数加法器设计与探究（1–6 位训练 → 20 位外推）</span>
-      <button type="button" class="text-btn" data-act="help">实验原理与答辩指南 <i data-i="ArrowUpRight"></i></button>
+      <span>AddFormer · 基于 Transformer 的整数加法外推实验（1–6 位训练 → 20 位测试）</span>
+      <button type="button" class="text-btn" data-act="help">答辩演示指南 <i data-i="ArrowUpRight"></i></button>
     </footer>
   </main>
 

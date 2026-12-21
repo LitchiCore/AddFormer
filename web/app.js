@@ -7,30 +7,27 @@ const icon = name => '<svg aria-hidden="true" class="ic" viewBox="0 0 24 24">' +
 all('[data-i]').forEach(n => { n.outerHTML = icon(n.dataset.i); });
 
 const models = {
-  J: ['数位对齐 + 随机缩放（推荐）', '从个位开始倒着算。训练时随机拉伸数位间距，只学 1–6 位就能稳步外推到 15–20 位。'],
-  D: ['数位对齐', '从个位开始倒着算，让同列数字共享位置编号；6 位以内满分，10 位降到约 50%。'],
-  G: ['数位对齐 + 两端补零', '补齐短加数并在答案最高位前预留一格，12 位表现优于 D 组。'],
-  H: ['更改数位编号', '在两端补零基础上让已生成数字与同列输入共享编号，10 位可达 98.2%，12 位回落。'],
-  E: ['对齐 + 加数补零', '只将较短的加数左侧补零，使两个加数等宽。'],
-  F: ['对齐 + 预留进位', '答案固定比最长加数多一位，没有最高进位时也输出 0。'],
-  B: ['答案逆序', '题面保持正序，答案从个位倒着生成；6 位以内几乎满分，超过 6 位迅速归零。'],
-  C: ['题面与答案全部逆序', '加数和答案都从个位开始排列，依然局限于训练位数。'],
-  A: ['普通正序（基线）', '按人眼书写顺序从最高位硬猜；没看到低位进位就得先写开头，连续进位最容易错。'],
-  I: ['算盘式嵌入', '全逆序排列并额外学习每个数内部位置，未见长度仍会提前结束。'],
-  K: ['随机缩放 + 预留进位（补充）', '在 J 组基础上预留最高进位，长题表现不如 J 组稳定。'],
+  A: ['普通正序（基线）', '按人眼从左往右写答案；没看到低位进位就得先猜高位，超过 6 位直接崩溃。'],
+  B: ['答案倒着写', '模仿列竖式先写个位，6 位以内几乎满分，但超过 6 位仍会归零。'],
+  C: ['题面与答案全倒序', '加数和答案都从个位排起，学会很快，但依然算不对超过 6 位的大数。'],
+  D: ['倒着写 + 数位对齐', '给同列数字贴相同位标，开始突破 6 位限制，10 位中位数约 50.8%。'],
+  E: ['对齐 + 加数补零', '把较短的加数左边补零对齐，10 位表现升至 83.9%，15 位仍大幅下降。'],
+  F: ['对齐 + 预留进位', '答案固定比最长加数多一位（无进位写 0），10 位中位数为 64.7%。'],
+  G: ['对齐 + 两端补零', '短加数补零且答案预留最高进位，12 位中位数 62.9%，优于 D 组。'],
+  H: ['对齐 + 更改编号', '在两端补零上调整已写数字编号，10 位可达 98.2%，12 位掉到 19.1%。'],
+  I: ['算盘式嵌入', '全倒序并额外标记数位序号，20 位测试中全部过短提前停止。'],
+  J: ['数位对齐 + 随机缩放（最佳）', '训练时随机拉伸位置刻度，只学 1–6 位就能稳步算出 12–20 位大数。'],
+  K: ['随机缩放 + 预留进位（补充）', '在 J 组基础上多预留一位，独立复核时不如 J 组稳定。'],
 };
 const groups = Object.keys(models);
 const seeds = [1214, 1215, 1216];
 const tok = t => t < 10 ? String(t) : ['□', '+', '=', '终', '始', '?'][t - 10];
 const friendlyTok = t => t === 13 ? '结束' : t === 14 ? '开始' : t === 10 ? '空' : tok(t);
-const axisTok = t => t === 13 ? '终' : t === 14 ? '始' : t === 10 ? '空' : tok(t);
 const padded = m => 'FGHK'.includes(m);
-const coupled = m => 'DEFGHJK'.includes(m);
 const rate = p => p > .9999 ? '>99.99%' : (p * 100).toFixed(2) + '%';
-const pct1 = p => (p * 100).toFixed(1) + '%';
 const absRate = v => v.toFixed(1) + '%';
-const median = a => a.slice().sort((a, b) => a - b)[1];
-const badge = m => '<b class="badge">' + m + '</b>';
+const median = a => a.slice().sort((x, y) => x - y)[1];
+const badge = m => '<b class="badge' + (m === 'J' ? ' best' : '') + '">' + m + '</b>';
 const mono = v => '<span class="mono">' + v + '</span>';
 
 function place(i) {
@@ -38,32 +35,34 @@ function place(i) {
   return names[i] !== undefined ? names[i] + '位' : '右起第 ' + (i + 1) + ' 位';
 }
 
-function l2(arr) {
-  let s = 0;
-  for (let i = 0; i < arr.length; i++) s += arr[i] * arr[i];
-  return Math.sqrt(s);
-}
+const PRESETS = {
+  base5: ['35847', '27635'],
+  carry6: ['199999', '100001'],
+  ext12: ['384729104856', '619283746519'],
+  ext15: ['839204716582934', '274819365418276'],
+  ext20: ['27481930562847193056', '61304827195031624831'],
+};
 
 let seed = 1214;
-let page = 'lab';
-let subview = 'carry';
-let step = 1;
-let layer = 2; // 0-indexed (Layer 3)
-let head = 0;  // 0-indexed (Head 1)
-let source = null;
-let trial = null;
-let epoch = 0;
-let timer = null;
+let page = 'arena';
+let arenaPair = PRESETS.ext12.slice();
+let arenaBatch = [];
+let arenaEpoch = 0;
+let activePreset = 'ext12';
+
+let stepRun = null;
+let stepIdx = 1; // 1-indexed
+let stepEditing = false;
+let stepTimer = null;
 let speed = 1;
-let run = null;
-let busy = false;
-let editing = false;
-let toastTime = null;
-let focusReturn = null;
 let rulerScale = 3;
 
-$('model').innerHTML = groups.map(m => '<option value="' + m + '">' + models[m][0] + '</option>').join('');
-$('model').value = 'J';
+let busy = false;
+let toastTime = null;
+let focusReturn = null;
+
+$('sModel').innerHTML = groups.map(m => '<option value="' + m + '">' + m + ' · ' + models[m][0] + '</option>').join('');
+$('sModel').value = 'J';
 $('seedText').textContent = '种子 ' + seed;
 
 function toast(txt) {
@@ -88,16 +87,19 @@ function closeModal() {
   if (focusReturn) focusReturn.focus();
 }
 
-/* Worker & Offline Weight Loader (file:/// compatible) */
+/* Offline Worker & Weight Loader (file:/// compatible) */
 function workerMain() {
   let run;
   self.onmessage = e => {
     try {
       if (!run) run = createEngine(e.data.binary);
-      const t = performance.now(), result = run(e.data);
+      const t = performance.now();
+      const result = run(e.data);
       result.ms = performance.now() - t;
       self.postMessage(result);
-    } catch (error) { self.postMessage({ error: error.message }); }
+    } catch (error) {
+      self.postMessage({ error: error.message });
+    }
   };
 }
 
@@ -137,16 +139,17 @@ function loadWeights(key) {
     script.onload = script.onerror = () => {
       if (loading && loading.key === key) {
         done();
-        reject(Error('缺少权重 ' + key + '，请保留完整 weights 文件夹后打开'));
+        reject(Error('缺少权重文件 weights/' + key + '.js，请保留完整 weights 文件夹后打开'));
       }
     };
     document.head.appendChild(script);
   });
 }
 
-async function calculate(m, a, b, s, probe) {
-  const key = m + s, bytes = key === cached ? null : await loadWeights(key);
-  const req = { key, a, b, bytes, binary: denseBinary, probe };
+async function calculate(m, a, b, s) {
+  const key = m + s;
+  const bytes = key === cached ? null : await loadWeights(key);
+  const req = { key, a, b, bytes, binary: denseBinary };
   let result;
   if (worker) {
     try {
@@ -155,7 +158,7 @@ async function calculate(m, a, b, s, probe) {
         worker.postMessage(req, bytes ? [bytes] : []);
       });
     } catch (e) {
-      if (e.message === 'worker') return calculate(m, a, b, s, probe);
+      if (e.message === 'worker') return calculate(m, a, b, s);
       throw e;
     }
   } else {
@@ -165,186 +168,436 @@ async function calculate(m, a, b, s, probe) {
     result.ms = performance.now() - now;
   }
   cached = key;
-  if (probe) return result;
-  const n = Math.max(a.length, b.length), cols = [];
-  let carry = 0, truth = '';
+
+  const n = Math.max(a.length, b.length);
+  const cols = [];
+  let carry = 0, carries = 0, curChain = 0, longestChain = 0, truth = '';
   for (let i = 0; i < n; i++) {
-    const x = Number(a[a.length - 1 - i] || 0), y = Number(b[b.length - 1 - i] || 0), sum = x + y + carry;
-    cols.push({ x, y, incoming: carry, carry: Math.floor(sum / 10), digit: sum % 10, sum });
+    const x = Number(a[a.length - 1 - i] || 0);
+    const y = Number(b[b.length - 1 - i] || 0);
+    const sum = x + y + carry;
+    const outCarry = Math.floor(sum / 10);
+    if (outCarry) {
+      carries++;
+      curChain++;
+      if (curChain > longestChain) longestChain = curChain;
+    } else {
+      curChain = 0;
+    }
+    cols.push({ x, y, incoming: carry, carry: outCarry, digit: sum % 10, sum });
     truth = (sum % 10) + truth;
-    carry = Math.floor(sum / 10);
+    carry = outCarry;
   }
-  if (carry) { truth = '1' + truth; cols.push({ incoming: 1, carry: 0, digit: 1, extra: true }); }
+  if (carry) {
+    truth = '1' + truth;
+    cols.push({ incoming: 1, carry: 0, digit: 1, extra: true });
+  }
   const correct = result.raw === (padded(m) ? truth.padStart(n + 1, '0') : truth);
   let answer = result.raw;
   if (answer && padded(m) && answer.length === n + 1 && answer[0] === '0') answer = answer.slice(1);
-  const invalid = result.stopped ? '格式异常' : '未正常结束';
+  const invalid = result.stopped ? '输出格式异常' : '未正常结束';
   const out = result.raw || (result.reverse ? result.generated.slice().reverse() : result.generated).map(tok).join('') || '?';
-  return Object.assign(result, { a, b, m, s, truth, cols, correct, answer: answer || invalid, out, forward: m === 'A', n });
+  return Object.assign(result, {
+    a, b, m, s, truth, cols, carries, longestChain,
+    correct, answer: answer || invalid, out, forward: m === 'A', n,
+  });
 }
 
-function read(a, b) {
-  const rows = [a, b].map(x => x.value.trim());
+function readPair(inputA, inputB) {
+  const rows = [inputA, inputB].map(x => x.value.trim());
   const bad = rows.findIndex(x => !/^\d{1,20}$/.test(x));
-  if (bad !== -1) { [a, b][bad].focus(); toast('请输入 1 至 20 位的非负整数'); return null; }
+  if (bad !== -1) {
+    [inputA, inputB][bad].focus();
+    toast('请输入 1 至 20 位的非负整数');
+    return null;
+  }
   return rows.map(x => x.replace(/^0+(?=\d)/, ''));
 }
 
-function setPair(a, b) { $('a').value = a; $('b').value = b; inputs(); }
-function randomInt(n) {
-  return Array.from({ length: n }, (_, i) => i === 0 ? 1 + Math.floor(Math.random() * 9) : Math.floor(Math.random() * 10)).join('');
-}
-
-function inputs() {
-  $('badge').innerText = $('model').value;
-  pause();
-  editing = true;
-  if (run) showAnswer();
+function randomInt(len) {
+  return Array.from({ length: len }, (_, i) => i === 0 ? 1 + Math.floor(Math.random() * 9) : Math.floor(Math.random() * 10)).join('');
 }
 
 function flag(ok) {
   return '<span class="flag ' + (ok ? '' : 'bad') + '">' + icon(ok ? 'CircleCheck' : 'CircleX') + (ok ? '算对了' : '算错了') + '</span>';
 }
 
-function showAnswer() {
-  if (!run) return;
-  const { correct, answer, truth, ms, backend, reverse, steps, m } = run;
-  const f = editing ? '<span class="flag idle">参数已改，点开始推理更新</span>' : flag(correct);
-  const styled = !correct && run.raw && answer.length === truth.length
-    ? [...answer].map((v, i) => v === truth[i] ? v : '<mark>' + v + '</mark>').join('')
-    : answer;
-  const emittedStr = steps.filter(s => s.token !== 13).map(s => tok(s.token)).join('');
-  const orderNote = reverse
-    ? '倒序接龙依次写出 ' + mono(emittedStr || '?') + '，把这串数字<b>从右往左倒过来</b>就得到 ' + mono(answer) + '。'
-    : '正序从最高位依次写出 ' + mono(emittedStr || '?') + '，直接拼成 ' + mono(answer) + '。';
-  $('status').innerHTML = '<i></i>本地 ' + backend + ' · 零联网';
-  $('answer').innerHTML =
-    '<div class="res-head"><strong>模型计算结果</strong>' + f + '</div>' +
-    '<div class="res-big ' + (correct ? '' : 'bad') + '" style="font-size:' + (answer.length > 13 ? 20 : answer.length > 9 ? 25 : 32) + 'px">' + styled + '</div>' +
-    '<div class="res-meta">' +
-      '<div class="res-meta-row"><span>标准正确答案</span><strong>' + truth + '</strong></div>' +
-      '<div class="res-meta-row"><span>本地推理耗时</span><strong>' + ms.toFixed(1) + ' ms · ' + backend + '</strong></div>' +
-      '<div class="res-meta-row"><span>当前模型</span><strong>' + m + ' · 种子 ' + run.s + '</strong></div>' +
-    '</div>' +
-    '<div class="res-order-note">' + orderNote + '</div>';
+function diagnoseResult(r) {
+  if (r.correct) {
+    return { cls: 'ok', label: '完全正确', displayHtml: r.answer, note: '逐位核对与标准答案完全一致。' };
+  }
+  if (!r.stopped) {
+    return { cls: 'bad', label: '超时未结束', displayHtml: '未能正常结束', note: '已连续写出 ' + r.generated.length + ' 个符号仍未停止。' };
+  }
+  if (!r.raw) {
+    return { cls: 'bad', label: '输出格式异常', displayHtml: r.out, note: '生成了非数字字符或空结果。' };
+  }
+  if (r.answer.length !== r.truth.length) {
+    return {
+      cls: 'bad',
+      label: '位数出错',
+      displayHtml: r.answer,
+      note: '写出 ' + r.answer.length + ' 位，标准答案应为 ' + r.truth.length + ' 位。',
+    };
+  }
+  let diffCount = 0;
+  const marked = [...r.answer].map((ch, i) => {
+    if (ch === r.truth[i]) return ch;
+    diffCount++;
+    return '<mark>' + ch + '</mark>';
+  }).join('');
+  return {
+    cls: 'bad',
+    label: '错在 ' + diffCount + ' 个数位',
+    displayHtml: marked,
+    note: '位数相同，红底标注为写错的数字。',
+  };
 }
 
 function setBusy(on) {
   busy = on;
-  for (const el of all('form input,form select,form button,[data-seed],[data-switch]')) el.disabled = on;
-  $('run').innerHTML = on ? '正在推理…' : icon('Play') + '开始推理';
-  if (!on && page === 'compare' && $('cards') && !$('cards').childElementCount && $('comparisonStatus')?.textContent === '等待模型空闲…') compare();
-  else if (!on && page === 'lab' && !run) submit(false);
+  for (const el of all('form input, form select, form button, [data-seed], [data-switch]')) el.disabled = on;
+  if ($('arenaRun')) $('arenaRun').innerHTML = on ? '正在计算…' : icon('Play') + '开始同屏计算';
+  if ($('stepRun')) $('stepRun').innerHTML = on ? '正在计算…' : icon('Play') + '开始演示';
 }
 
-/* Describe any sequence position in plain Chinese */
-function describeTokenPos(r, index) {
-  const xLen = r.format ? r.n : r.a.length;
-  const yLen = r.format ? r.n : r.b.length;
-  const turn = 'CI'.includes(r.m);
-  const plusIdx = 1 + xLen;
-  const eqIdx = r.prompt.length - 1;
-  const id = index < r.prompt.length ? r.prompt[index] : r.generated[index - r.prompt.length];
-  const ch = friendlyTok(id);
+function syncPresetHighlight(attr, key) {
+  all('[' + attr + ']').forEach(btn => btn.classList.toggle('active', btn.dataset[attr.slice(5)] === key));
+}
 
-  if (index === 0) return { short: '开始', full: '开始符「始」', isOperand: false, placeIdx: null, placeName: '' };
-  if (index > 0 && index < plusIdx) {
-    const placeIdx = turn ? (index - 1) : (plusIdx - 1 - index);
-    const pName = place(placeIdx);
-    return { short: 'A ' + pName, full: '加数 A 的' + pName + '「' + ch + '」（第 ' + (index + 1) + ' 格）', isOperand: true, placeIdx, placeName: pName };
+function computeTruthInfo(a, b) {
+  const n = Math.max(a.length, b.length);
+  let carry = 0, carries = 0, truth = '';
+  for (let i = 0; i < n; i++) {
+    const x = Number(a[a.length - 1 - i] || 0);
+    const y = Number(b[b.length - 1 - i] || 0);
+    const sum = x + y + carry;
+    carry = Math.floor(sum / 10);
+    if (carry) carries++;
+    truth = (sum % 10) + truth;
   }
-  if (index === plusIdx) return { short: '加号', full: '加号「+」（第 ' + (index + 1) + ' 格）', isOperand: false, placeIdx: null, placeName: '' };
-  if (index > plusIdx && index < eqIdx) {
-    const placeIdx = turn ? (index - plusIdx - 1) : (eqIdx - 1 - index);
-    const pName = place(placeIdx);
-    return { short: 'B ' + pName, full: '加数 B 的' + pName + '「' + ch + '」（第 ' + (index + 1) + ' 格）', isOperand: true, placeIdx, placeName: pName };
-  }
-  if (index === eqIdx) return { short: '等号', full: '等号「=」（第 ' + (index + 1) + ' 格）', isOperand: false, placeIdx: null, placeName: '' };
-
-  const gIdx = index - r.prompt.length;
-  const pIdx = r.reverse ? gIdx : (r.out.length - 1 - gIdx);
-  const pName = pIdx >= 0 ? place(pIdx) : '输出';
-  return { short: '已写 ' + pName, full: '已写出的' + pName + '「' + ch + '」（第 ' + (index + 1) + ' 格）', isOperand: false, placeIdx: pIdx, placeName: pName };
+  if (carry) truth = '1' + truth;
+  return { n, carries, truth };
 }
 
-function getIdsForStep(r, stepIdx) {
-  return r.prompt.concat(r.generated.slice(0, stepIdx));
+/* Tab 1: Arena (default landing page) */
+function renderArenaSummary(a, b, info, modes, doneCount, okCount) {
+  const outOfRange = info.n > 6;
+  const statusChip = outOfRange
+    ? '<span class="info-chip warn">超出训练范围（仅学 1–6 位）</span>'
+    : '<span class="info-chip ok">训练位数范围内（1–6 位）</span>';
+  const progressText = doneCount < modes.length
+    ? '计算中 ' + doneCount + '/' + modes.length
+    : '<strong>' + okCount + ' / ' + modes.length + '</strong><span>组答对</span>';
+  const pillCls = doneCount === modes.length && okCount === modes.length ? 'score-pill all-ok' : 'score-pill';
+
+  $('arenaSummary').innerHTML =
+    '<div class="truth-left">' +
+      '<div class="truth-eq">' + a + ' + ' + b + '</div>' +
+      '<div class="chip-row">' +
+        '<span class="info-chip">最长 ' + info.n + ' 位</span>' +
+        statusChip +
+        '<span class="info-chip">共进位 ' + info.carries + ' 次</span>' +
+        '<span class="info-chip">种子 ' + seed + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="truth-right">' +
+      '<div class="truth-answer-block">' +
+        '<div class="truth-label">标准正确答案</div>' +
+        '<div class="truth-val" style="font-size:' + (info.truth.length > 15 ? 20 : info.truth.length > 11 ? 23 : 26) + 'px">' + info.truth + '</div>' +
+      '</div>' +
+      '<div class="' + pillCls + '">' + progressText + '</div>' +
+    '</div>';
 }
 
-function chooseDefaultSource(r, stepIdx) {
-  const w = r.steps[stepIdx].att[4 * layer + head];
-  let best = 0;
-  for (let i = 1; i < w.length; i++) if (w[i] > w[best]) best = i;
-  source = best;
-}
-
-function findBestHead(r, stepIdx) {
-  const s = r.steps[stepIdx];
-  const ids = getIdsForStep(r, stepIdx);
-  let bestHead = 0, bestScore = -1;
-  for (let idx = 0; idx < 16; idx++) {
-    const w = s.att[idx];
-    let sumOp = 0, maxOp = 0;
-    for (let i = 0; i < ids.length; i++) {
-      if (describeTokenPos(r, i).isOperand) {
-        sumOp += w[i];
-        if (w[i] > maxOp) maxOp = w[i];
-      }
-    }
-    const score = sumOp + 0.35 * maxOp;
-    if (score > bestScore) { bestScore = score; bestHead = idx; }
-  }
-  layer = Math.floor(bestHead / 4);
-  head = bestHead % 4;
-  trial = null;
-  chooseDefaultSource(r, stepIdx);
-  render();
-  toast('已自动切到第 ' + (layer + 1) + ' 层 ' + (head + 1) + ' 号头（最盯住输入数字的注意力头）');
-}
-
-async function submit(animate = true) {
+async function runArena() {
   if (busy) return;
-  const pair = read($('a'), $('b'));
+  const pair = readPair($('aa'), $('ab'));
   if (!pair) return;
-  setPair(...pair);
+  arenaPair = pair;
+  $('aa').value = pair[0];
+  $('ab').value = pair[1];
+  const modes = [...$('arenaRange').value];
+  const info = computeTruthInfo(pair[0], pair[1]);
+  const cards = $('arenaCards');
+  cards.classList.toggle('dense', modes.length > 4);
+  cards.innerHTML = '';
+  arenaBatch = [];
+
+  const reqEpoch = ++arenaEpoch;
   setBusy(true);
+  renderArenaSummary(pair[0], pair[1], info, modes, 0, 0);
+
   try {
-    run = await calculate($('model').value, ...pair, seed);
-    editing = false;
-    trial = null;
-    step = 1;
-    // Default to Layer 3 Head 1 (matches classic 35847+27635 alignment demo) or best head for other models
-    if (run.m === 'J' || run.m === 'D' || run.m === 'G') {
-      layer = 2; head = 0;
-    } else {
-      const s = run.steps[0];
-      let bestIdx = 0, bestScore = -1;
-      for (let idx = 0; idx < 16; idx++) {
-        let sum = 0;
-        for (let i = 0; i < run.prompt.length; i++) if (run.prompt[i] < 10) sum += s.att[idx][i];
-        if (sum > bestScore) { bestScore = sum; bestIdx = idx; }
-      }
-      layer = Math.floor(bestIdx / 4);
-      head = bestIdx % 4;
+    let okCount = 0;
+    for (let i = 0; i < modes.length; i++) {
+      if (reqEpoch !== arenaEpoch) break;
+      const m = modes[i];
+      const r = await calculate(m, pair[0], pair[1], seed);
+      if (reqEpoch !== arenaEpoch) break;
+      arenaBatch.push(r);
+      if (r.correct) okCount++;
+      $('status').innerHTML = '<i></i>本地 ' + r.backend + ' 计算 · 零联网';
+
+      const diag = diagnoseResult(r);
+      const ansLen = diag.displayHtml.replace(/<[^>]+>/g, '').length;
+      const fontSize = ansLen > 16 ? 19 : ansLen > 12 ? 23 : 28;
+      const cardCls = 'panel match-card ' + (r.correct ? 'is-ok ' : 'is-bad ') + (m === 'J' ? 'is-best' : '');
+      cards.insertAdjacentHTML('beforeend',
+        '<article class="' + cardCls + '">' +
+          '<div class="card-head">' +
+            '<div class="card-title">' + badge(m) + '<h3>' + models[m][0] + '</h3></div>' +
+            flag(r.correct) +
+          '</div>' +
+          '<div class="ans-box">' +
+            '<div class="ans-box-label"><span>模型输出</span><span class="diag-pill ' + diag.cls + '">' + diag.label + '</span></div>' +
+            '<div class="res-big ' + diag.cls + '" style="font-size:' + fontSize + 'px">' + diag.displayHtml + '</div>' +
+            '<div class="diag-note">' + diag.note + '</div>' +
+          '</div>' +
+          '<p class="card-desc">' + models[m][1] + '</p>' +
+          '<div class="card-foot">' +
+            '<span class="mono muted">耗时 ' + r.ms.toFixed(1) + ' ms</span>' +
+            '<button type="button" class="text-btn" data-switch="' + m + '">看它的逐位计算过程 ' + icon('ArrowRight') + '</button>' +
+          '</div>' +
+        '</article>');
+      renderArenaSummary(pair[0], pair[1], info, modes, i + 1, okCount);
     }
-    chooseDefaultSource(run, 0);
-    showAnswer();
-    render();
-    if (animate && page === 'lab' && !matchMedia('(prefers-reduced-motion: reduce)').matches) play();
   } catch (e) {
     toast(e.message);
-    if (!run) $('answer').innerHTML = '<div class="muted">无法载入本地模型，请检查 weights 文件夹。</div>';
+    $('arenaSummary').innerHTML = '<div class="muted">' + e.message + '</div>';
+  } finally {
+    if (reqEpoch === arenaEpoch) setBusy(false);
+  }
+}
+
+$('arenaForm').onsubmit = e => {
+  e.preventDefault();
+  activePreset = '';
+  syncPresetHighlight('data-apreset', '');
+  runArena();
+};
+$('arenaRange').onchange = () => { if (!busy) runArena(); };
+$('aa').oninput = $('ab').oninput = () => {
+  activePreset = '';
+  syncPresetHighlight('data-apreset', '');
+};
+
+/* Tab 2: Step-by-step plain-Chinese demonstration */
+function updateStepAnswer() {
+  if (!stepRun) return;
+  const { correct, answer, truth, ms, backend, reverse, steps, m, s } = stepRun;
+  const f = stepEditing ? '<span class="flag idle">参数已改，点开始演示更新</span>' : flag(correct);
+  const styled = !correct && stepRun.raw && answer.length === truth.length
+    ? [...answer].map((v, i) => v === truth[i] ? v : '<mark>' + v + '</mark>').join('')
+    : answer;
+  const emittedStr = steps.filter(x => x.token !== 13).map(x => tok(x.token)).join('');
+  const orderNote = reverse
+    ? '这个模型从<b>个位倒着往左</b>依次写出 ' + mono(emittedStr || '?') + '，最后翻过来得到 ' + mono(answer) + '。'
+    : '这个模型按人眼习惯从<b>最高位正着往右</b>写出 ' + mono(emittedStr || '?') + '，直接拼成答案。';
+  $('status').innerHTML = '<i></i>本地 ' + backend + ' 计算 · 零联网';
+  $('stepAnswer').innerHTML =
+    '<div class="res-head"><strong>最终计算结果</strong>' + f + '</div>' +
+    '<div class="res-big ' + (correct ? 'ok' : 'bad') + '" style="font-size:' + (answer.length > 14 ? 20 : answer.length > 10 ? 24 : 30) + 'px">' + styled + '</div>' +
+    '<div class="res-meta">' +
+      '<div class="res-meta-row"><span>标准正确答案</span><strong>' + truth + '</strong></div>' +
+      '<div class="res-meta-row"><span>当前模型</span><strong>' + m + ' 组 · 种子 ' + s + '</strong></div>' +
+      '<div class="res-meta-row"><span>本地耗时</span><strong>' + ms.toFixed(1) + ' ms</strong></div>' +
+    '</div>' +
+    '<div class="res-order-note">' + orderNote + '</div>';
+}
+
+function getTargets(r) {
+  const expected = padded(r.m) ? r.truth.padStart(r.n + 1, '0') : r.truth;
+  return (r.forward ? expected : expected.split('').reverse().join('')).split('').map(Number).concat([13]);
+}
+
+function renderSteps() {
+  if (!stepRun) return;
+  const r = stepRun;
+  const total = r.steps.length;
+  stepIdx = Math.min(total, Math.max(1, stepIdx));
+  const curIdx = stepIdx - 1;
+  const current = r.steps[curIdx];
+  const targets = getTargets(r);
+  const isEnd = current.token === 13;
+  const isRight = current.token === targets[curIdx];
+
+  $('seek').max = total;
+  $('seek').value = stepIdx;
+  $('counter').textContent = stepIdx + ' / ' + total;
+  one('[data-act=prev]').disabled = stepIdx === 1;
+  one('[data-act=next]').disabled = stepIdx === total;
+  one('[data-act=play]').disabled = total <= 1;
+
+  $('stepPills').innerHTML = r.steps.map((s, i) => {
+    const endTok = s.token === 13;
+    const miss = s.token !== targets[i];
+    const pIdx = r.reverse ? i : (r.truth.length - 1 - i);
+    const lbl = endTok ? '结束' : (pIdx >= 0 ? place(pIdx).replace('位', '') + ':' + tok(s.token) : tok(s.token));
+    return '<button type="button" class="step-pill ' + (i === curIdx ? 'active ' : '') + (miss ? 'wrong' : '') + '" data-step="' + (i + 1) + '">' + (i + 1) + '. ' + lbl + '</button>';
+  }).join('');
+
+  // Plain-Chinese narration (no Transformer internals)
+  const expectedColLen = padded(r.m) ? r.n + 1 : r.truth.length;
+  const activeCol = r.forward ? (expectedColLen - stepIdx) : curIdx;
+  const col = (!isEnd && activeCol >= 0 && activeCol < r.cols.length) ? r.cols[activeCol] : null;
+  const narEl = $('stepNarration');
+  narEl.classList.toggle('is-wrong', !isRight);
+
+  if (isEnd) {
+    narEl.innerHTML = isRight
+      ? '<strong>第 ' + stepIdx + '/' + total + ' 步（结束）：</strong>所有数位已经写完，AI 给出「结束」信号，整道题计算完成。'
+      : '<strong>第 ' + stepIdx + '/' + total + ' 步（提前结束）：</strong>题目还没算完，但 AI 错误地给出了「结束」信号，导致答案位数不够。';
+  } else if (col) {
+    const humanPart = col.extra
+      ? '这一位是最高进位，应写 <b>1</b>。'
+      : '按竖式看，<b>' + place(activeCol) + '</b> 是 ' + col.x + ' + ' + col.y + (col.incoming ? ' + 1（进位）' : '') + ' = ' + col.sum + '，应写 <b>' + col.digit + '</b>' + (col.carry ? '，并向前进 1。' : '。');
+    const aiPart = isRight
+      ? 'AI 这一步写出了 <strong>「' + friendlyTok(current.token) + '」</strong>（把握度 ' + rate(current.prob[current.token]) + '），<strong>算对了！</strong>'
+      : '但 AI 这一步写成了 <strong>「' + friendlyTok(current.token) + '」</strong>（正确应为「' + friendlyTok(targets[curIdx]) + '」），<strong>从这里开始出错了。</strong>';
+    narEl.innerHTML = '<strong>第 ' + stepIdx + '/' + total + ' 步（' + place(activeCol) + '）：</strong>' + humanPart + ' ' + aiPart;
+  } else {
+    narEl.innerHTML = '<strong>第 ' + stepIdx + '/' + total + ' 步：</strong>AI 写出了 <strong>「' + friendlyTok(current.token) + '」</strong>' + (isRight ? '（与目标一致）。' : '（与标准答案不一致）。');
+  }
+
+  // Left card: Vertical addition table
+  const width = Math.max(r.a.length, r.b.length, r.truth.length, padded(r.m) ? r.n + 1 : 0);
+  const padA = r.a.padStart(width, ' ');
+  const padB = r.b.padStart(width, ' ');
+  const padT = r.truth.padStart(width, ' ');
+  const aiCells = Array(width).fill('');
+  const aiClasses = Array(width).fill('vs-ai-empty');
+
+  for (let i = 0; i <= curIdx; i++) {
+    const s = r.steps[i];
+    if (s.token === 13) continue;
+    const cIdx = r.forward ? (expectedColLen - 1 - i) : i;
+    const tablePos = width - 1 - cIdx;
+    if (tablePos >= 0 && tablePos < width) {
+      aiCells[tablePos] = tok(s.token);
+      aiClasses[tablePos] = s.token === targets[i] ? 'vs-ai-ok' : 'vs-ai-bad';
+    }
+  }
+
+  const placeRow = Array.from({ length: width }, (_, k) => '<td class="vs-place">' + place(width - 1 - k).replace('位', '') + '</td>').join('');
+  const carryRow = Array.from({ length: width }, (_, k) => {
+    const c = r.cols[width - 1 - k]?.incoming || 0;
+    return '<td class="vs-carry">' + (c ? '+1' : '') + '</td>';
+  }).join('');
+  const rowA = [...padA].map((ch, k) => '<td class="' + (!isEnd && width - 1 - k === activeCol ? 'vs-active' : '') + '">' + (ch === ' ' ? '' : ch) + '</td>').join('');
+  const rowB = [...padB].map((ch, k) => '<td class="' + (!isEnd && width - 1 - k === activeCol ? 'vs-active' : '') + '">' + (ch === ' ' ? '' : ch) + '</td>').join('');
+  const rowT = [...padT].map((ch, k) => '<td class="' + (!isEnd && width - 1 - k === activeCol ? 'vs-active' : '') + '">' + (ch === ' ' ? '' : ch) + '</td>').join('');
+  const rowAI = aiCells.map((ch, k) => '<td class="' + aiClasses[k] + '">' + (ch || '·') + '</td>').join('');
+
+  $('verticalCard').innerHTML =
+    '<h3>小学列竖式 vs AI 已写出的结果</h3>' +
+    '<div class="vertical-sum"><table class="vs-table">' +
+      '<tr><td class="vs-row-lbl"></td>' + placeRow + '</tr>' +
+      '<tr><td class="vs-row-lbl">进位</td>' + carryRow + '</tr>' +
+      '<tr><td class="vs-row-lbl">加数 A</td>' + rowA + '</tr>' +
+      '<tr><td class="vs-row-lbl">+ B</td>' + rowB + '</tr>' +
+      '<tr class="vs-line"><td class="vs-row-lbl">正确答案</td>' + rowT + '</tr>' +
+      '<tr><td class="vs-row-lbl">AI 写出</td>' + rowAI + '</tr>' +
+    '</table></div>' +
+    '<p class="muted">绿色格子表示这一位写对了，红色格子表示写错了；拖上方进度条或点「下一步」即可逐位对照。</p>';
+
+  // Right card: Output stream + Top-3 confidence
+  const chips = r.steps.map((s, i) => {
+    const miss = s.token !== targets[i];
+    return (i ? '<span class="seq-arrow">→</span>' : '') +
+      '<button type="button" class="seq-chip ' + (i === curIdx ? 'active ' : '') + (miss ? 'wrong' : '') + '" data-step="' + (i + 1) + '">' + friendlyTok(s.token) + '</button>';
+  }).join('');
+
+  const top3 = Array.from(current.prob, (p, i) => ({ i, p }))
+    .sort((a, b) => b.p - a.p)
+    .slice(0, 3);
+  const top3Html = top3.map(({ i, p }, rank) =>
+    '<div class="prob-row ' + (rank === 0 && !isRight ? 'wrong-top' : '') + '">' +
+      '<span>' + friendlyTok(i) + '</span>' +
+      '<div class="prob-bar"><i style="width:' + Math.max(2, p * 100).toFixed(1) + '%"></i></div>' +
+      '<span style="text-align:right">' + rate(p) + '</span>' +
+    '</div>'
+  ).join('');
+
+  $('streamCard').innerHTML =
+    '<h3>AI 逐字吐出的顺序</h3>' +
+    '<div class="seq-strip">' + chips + '</div>' +
+    '<p class="muted">' + (r.reverse ? 'AI 会先写个位、再写十位，全部写完后再从右往左翻成正常顺序，这样就能先算进位。' : 'A 组按从左往右写，还没算低位进位就得先写最高位，连环进位题很容易出错。') + '</p>' +
+    '<div class="top3-box">' +
+      '<div class="top3-title">这一步 AI 最确信写哪个符号？</div>' +
+      top3Html +
+    '</div>';
+
+  renderIntuitionBox();
+}
+
+function renderIntuitionBox() {
+  const marks = [2, 1, 0].map(p =>
+    '<b class="ruler-mark" style="left:' + (88 - p * 13 * rulerScale) + '%">' + ['个', '十', '百'][p] + '</b>'
+  ).join('');
+  $('intuitionBox').innerHTML =
+    '<div class="intuition-grid">' +
+      '<div>' +
+        '<h2>不讲公式，三句话看懂我们改了什么</h2>' +
+        '<div class="idea-list">' +
+          '<div class="idea-item"><span class="idea-num">1</span><div><strong>答案倒着写（B 组）：</strong>模仿小学生列竖式，先算个位再算十位，立刻解决 6 位连续进位难题。</div></div>' +
+          '<div class="idea-item"><span class="idea-num">2</span><div><strong>相同数位对齐（D 组）：</strong>让同列的数字共用相同的“列编号”，模型不再靠死记位置数数，开始算对 7–12 位。</div></div>' +
+          '<div class="idea-item"><span class="idea-num">3</span><div><strong>训练时随机拉尺子（J 组）：</strong>只给 1–6 位题，但每次随机把数位刻度拉宽 1× 到 5×，让它提前习惯更长跨度，成功外推到 20 位。</div></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ruler-card">' +
+        '<div class="res-head"><h3>拖一下，直观感受“随机拉尺子”</h3><span class="mono" style="color:var(--teal);font-weight:700">' + rulerScale + '× 间距</span></div>' +
+        '<p class="muted">普通模型（D 组）训练时相邻数位永远隔 1 格，题目一长就找不到对应关系；J 组训练时随机把刻度间距拉宽到 1–5 格：</p>' +
+        '<div class="ruler-slider-row"><span>1×</span><input id="scaleDemo" type="range" min="1" max="5" value="' + rulerScale + '" aria-label="刻度缩放倍数"><span>5×</span></div>' +
+        '<div class="ruler-box"><div class="ruler-ticks"></div>' + marks + '</div>' +
+        '<p class="muted" style="font-size:12px">注：这只是帮助理解的设计直觉，实际训练中数位和答案本身没有改变。</p>' +
+      '</div>' +
+    '</div>';
+
+  const slider = $('scaleDemo');
+  if (slider) {
+    slider.oninput = function () {
+      rulerScale = +this.value;
+      renderIntuitionBox();
+    };
+  }
+}
+
+async function runStepDemo(animate = false) {
+  if (busy) return;
+  const pair = readPair($('sa'), $('sb'));
+  if (!pair) return;
+  $('sa').value = pair[0];
+  $('sb').value = pair[1];
+  const m = $('sModel').value;
+  $('sBadge').textContent = m;
+  pause();
+  setBusy(true);
+  try {
+    stepRun = await calculate(m, pair[0], pair[1], seed);
+    stepEditing = false;
+    stepIdx = 1;
+    updateStepAnswer();
+    renderSteps();
+    if (animate && page === 'steps' && !matchMedia('(prefers-reduced-motion: reduce)').matches) play();
+  } catch (e) {
+    toast(e.message);
   } finally {
     setBusy(false);
   }
 }
 
-$('equation').onsubmit = e => { e.preventDefault(); submit(true); };
-$('a').oninput = $('b').oninput = $('model').onchange = inputs;
+$('stepForm').onsubmit = e => { e.preventDefault(); runStepDemo(true); };
+$('sa').oninput = $('sb').oninput = $('sModel').onchange = () => {
+  $('sBadge').textContent = $('sModel').value;
+  pause();
+  stepEditing = true;
+  if (stepRun) updateStepAnswer();
+};
 
 function pause() {
-  clearTimeout(timer);
-  timer = null;
+  clearTimeout(stepTimer);
+  stepTimer = null;
   const btn = one('[data-act=play]');
   if (btn) {
     btn.innerHTML = icon('Play') + '<span>自动播放</span>';
@@ -353,599 +606,53 @@ function pause() {
 }
 
 function play() {
-  if (!run) return;
-  if (timer) { pause(); return; }
-  if (step >= run.steps.length) step = 1;
-  trial = null;
-  chooseDefaultSource(run, step - 1);
-  render();
+  if (!stepRun) return;
+  if (stepTimer) { pause(); return; }
+  if (stepIdx >= stepRun.steps.length) stepIdx = 1;
+  renderSteps();
   const btn = one('[data-act=play]');
   btn.innerHTML = icon('Pause') + '<span>暂停</span>';
   btn.setAttribute('aria-label', '暂停');
   function advance() {
-    if (step < run.steps.length) {
-      step++;
-      trial = null;
-      chooseDefaultSource(run, step - 1);
-      render();
+    if (stepIdx < stepRun.steps.length) {
+      stepIdx++;
+      renderSteps();
     }
-    if (step >= run.steps.length) pause();
-    else timer = setTimeout(advance, 1600 / speed);
+    if (stepIdx >= stepRun.steps.length) pause();
+    else stepTimer = setTimeout(advance, 1300 / speed);
   }
-  timer = setTimeout(advance, 1600 / speed);
+  stepTimer = setTimeout(advance, 1300 / speed);
 }
 
 function jump(k) {
   pause();
-  if (!run) return;
-  step = Math.min(run.steps.length, Math.max(1, k));
-  trial = null;
-  chooseDefaultSource(run, step - 1);
-  render();
+  if (!stepRun) return;
+  stepIdx = Math.min(stepRun.steps.length, Math.max(1, k));
+  renderSteps();
 }
 
 $('seek').oninput = e => jump(+e.target.value);
 
-async function toggleMask() {
-  if (!run || busy) return;
-  if (trial) {
-    trial = null;
-    render();
-    return;
-  }
-  pause();
-  const stepIdx = step - 1;
-  const ids = getIdsForStep(run, stepIdx);
-  if (source === null || source < 0 || source >= ids.length) return;
-  const reqId = ++epoch;
-  const btn = $('maskBtn');
-  btn.disabled = true;
-  btn.textContent = '正在重新计算整层网络…';
-  setBusy(true);
-  try {
-    const res = await calculate(run.m, run.a, run.b, run.s, {
-      row: ids.length - 1,
-      head: 4 * layer + head,
-      source,
-    });
-    if (reqId === epoch && page === 'lab') {
-      trial = res;
-      render();
-    }
-  } catch (e) {
-    toast(e.message);
-  } finally {
-    setBusy(false);
-    if (btn.isConnected) btn.disabled = false;
-  }
-}
+/* Tab 3: Experiment Results & Conclusions */
+let metric = 'length';
+let selected = ['A', 'B', 'D', 'J'];
+let dataSeed = -1;
+let carryType = 'relay';
 
-function render() {
-  if (!run) return;
-  const total = run.steps.length;
-  const stepIdx = step - 1;
-  const current = run.steps[stepIdx];
-  const ids = getIdsForStep(run, stepIdx);
-  const headIdx = 4 * layer + head;
-  const weights = trial ? trial.att[headIdx] : current.att[headIdx];
-  const expected = padded(run.m) ? run.truth.padStart(run.n + 1, '0') : run.truth;
-  const targets = (run.forward ? expected : expected.split('').reverse().join('')).split('').map(Number).concat([13]);
-
-  // Toolbar & step pills
-  const seek = $('seek');
-  seek.max = total;
-  seek.value = step;
-  $('counter').textContent = step + ' / ' + total;
-  one('[data-act=prev]').disabled = step === 1;
-  one('[data-act=next]').disabled = step === total;
-  one('[data-act=play]').disabled = total <= 1;
-
-  $('stepPills').innerHTML = run.steps.map((s, i) => {
-    const isEnd = s.token === 13;
-    const miss = targets[i] !== s.token;
-    const pIdx = run.reverse ? i : (run.out.length - 1 - i);
-    const lbl = isEnd ? '结束' : (pIdx >= 0 ? place(pIdx) + ' ' + tok(s.token) : tok(s.token));
-    return '<button type="button" class="step-pill ' + (i + 1 === step ? 'active ' : '') + (miss ? 'wrong' : '') + '" data-step="' + (i + 1) + '">' + (i + 1) + '. ' + lbl + '</button>';
-  }).join('');
-
-  // Narration banner
-  const queryInfo = describeTokenPos(run, ids.length - 1);
-  const topPairs = Array.from(weights, (w, i) => ({ i, w, info: describeTokenPos(run, i) }))
-    .sort((a, b) => b.w - a.w)
-    .slice(0, 2)
-    .map(item => item.info.full + '（' + pct1(item.w) + '）')
-    .join(' 和 ');
-  const digitIdx = run.forward ? (run.out.length - step) : stepIdx;
-  const col = !run.forward && digitIdx < run.cols.length ? run.cols[digitIdx] : null;
-  let humanHint = '';
-  if (current.token !== 13 && col) {
-    humanHint = col.extra
-      ? '人算竖式：最高位写入最后的进位 <b>1</b>。'
-      : '人算竖式：<b>' + place(digitIdx) + '</b> ' + col.x + ' + ' + col.y + (col.incoming ? ' + 1(进位)' : '') + ' = ' + col.sum + '，写 <b>' + col.digit + '</b>' + (col.carry ? ' 并向前进 1。' : '。');
-  }
-  const predTok = friendlyTok(current.token);
-  const narEl = $('narration');
-  if (trial) {
-    narEl.classList.add('masked');
-    const srcInfo = describeTokenPos(run, source);
-    const newTok = friendlyTok(trial.token);
-    narEl.innerHTML = '<strong>✂ 蒙眼实验生效中：</strong>我们强制把第 ' + (layer + 1) + ' 层 ' + (head + 1) + ' 号头对 <b>' + srcInfo.full + '</b> 的连接剪断了（权重变为 0%）。' +
-      (trial.token !== current.token
-        ? ' 模型看不见它之后，输出立刻从 <strong>「' + predTok + '」变成了「' + newTok + '」</strong>！说明这个头在直接搬运该数字！'
-        : ' 这一步输出仍为 <strong>「' + newTok + '」</strong>（其他注意力头或层在帮它兜底，可以换第 3 层其他头试试！）。');
-  } else {
-    narEl.classList.remove('masked');
-    const stepPlace = current.token === 13 ? '收尾确认' : (digitIdx >= 0 ? place(digitIdx) : '第 ' + step + ' 步');
-    narEl.innerHTML = '<strong>第 ' + step + '/' + total + ' 步（' + stepPlace + '）：</strong>' + humanHint +
-      ' 模型站在 <b>' + queryInfo.full + '</b> 上，通过第 ' + (layer + 1) + ' 层 ' + (head + 1) + ' 号头回头最盯住 ' + topPairs +
-      '，最终写出 <strong>「' + predTok + '」</strong>（把握度 ' + rate(current.prob[current.token]) + '）。';
-  }
-
-  // Layer & Head pickers
-  $('layerBtns').innerHTML = [0, 1, 2, 3].map(i =>
-    '<button type="button" data-layer="' + i + '" aria-pressed="' + (i === layer) + '">' + (i + 1) + '</button>'
-  ).join('');
-  $('headBtns').innerHTML = [0, 1, 2, 3].map(i =>
-    '<button type="button" data-head="' + i + '" aria-pressed="' + (i === head) + '">' + (i + 1) + '</button>'
-  ).join('');
-
-  // Probe card
-  if (source === null || source >= ids.length) chooseDefaultSource(run, stepIdx);
-  const srcDesc = describeTokenPos(run, source);
-  const origWeight = current.att[headIdx][source];
-  $('probeTargetDesc').innerHTML = '当前选中目标：<b>' + srcDesc.full + '</b> · 原关注度 <strong>' + pct1(origWeight) + '</strong>';
-  const maskBtn = $('maskBtn');
-  maskBtn.classList.toggle('active', Boolean(trial));
-  maskBtn.textContent = trial ? '恢复原连接（取消蒙眼）' : '✂ 蒙住「' + friendlyTok(ids[source]) + '」看看答案怎么变';
-  const impactEl = $('probeImpact');
-  if (trial) {
-    impactEl.hidden = false;
-    const changed = trial.token !== current.token;
-    impactEl.innerHTML =
-      '<div class="' + (changed ? 'impact-flip' : 'impact-keep') + '">本步预测：' + predTok + ' → ' + friendlyTok(trial.token) + (changed ? '（答案被改写！）' : '（答案未变，存在冗余备份头）') + '</div>' +
-      '<div>原候选「' + predTok + '」得分：<b>' + current.rawScores[current.token].toFixed(2) + ' → ' + trial.rawScores[current.token].toFixed(2) + '</b></div>' +
-      '<div class="muted">仅修改当前层当前头对这一个字的读取，不影响其他步骤。</div>';
-  } else {
-    impactEl.hidden = true;
-  }
-
-  // Top-5 probabilities
-  const activeProb = trial ? trial.prob : current.prob;
-  const top5 = Array.from(activeProb, (p, i) => ({ i, p })).sort((a, b) => b.p - a.p).slice(0, 5);
-  $('top5List').innerHTML = top5.map(({ i, p }) =>
-    '<div class="prob-row ' + (trial ? 'masked-row' : '') + '"><span>' + friendlyTok(i) + '</span>' +
-    '<div class="prob-bar"><i style="width:' + Math.max(1, p * 100).toFixed(1) + '%"></i></div>' +
-    '<span>' + rate(p) + '</span></div>'
-  ).join('');
-
-  renderArcDiagram(run, ids, weights, trial ? trial.token : current.token, targets[stepIdx]);
-  renderDrawer(run, stepIdx, ids, weights);
-}
-
-function renderArcDiagram(r, ids, weights, outToken, expectedToken) {
-  const svg = $('arcSvg');
-  const count = ids.length;
-  const queryIdx = count - 1;
-  const cell = count <= 14 ? 52 : count <= 24 ? 40 : 30;
-  const boxW = Math.min(36, cell - 8);
-  const boxH = 32;
-  const padX = 22;
-  const topMargin = 26;
-  const arcSpace = Math.min(130, Math.max(72, Math.round(count * 3.5 + 48)));
-  const baselineY = topMargin + arcSpace;
-  const predX = padX + count * cell + 30;
-  const showCoupled = coupled(r.m);
-  const totalW = predX + boxW + padX + 18;
-  const totalH = baselineY + boxH + (showCoupled ? 48 : 26);
-
-  svg.setAttribute('viewBox', '0 0 ' + totalW + ' ' + totalH);
-  svg.setAttribute('width', String(totalW));
-  svg.setAttribute('height', String(totalH));
-
-  const ranked = Array.from(weights, (w, i) => ({ w, i })).sort((a, b) => b.w - a.w);
-  const bestIdx = ranked[0]?.i ?? 0;
-  const topOperandSet = new Set(
-    ranked.filter(item => describeTokenPos(r, item.i).isOperand && item.w >= 0.05).slice(0, 3).map(item => item.i)
-  );
-  const qx = padX + queryIdx * cell + cell / 2;
-  const qPos = r.pos[queryIdx];
-  const parts = [];
-
-  // Arcs
-  for (let i = 0; i <= queryIdx; i++) {
-    const w = weights[i];
-    if (w < 0.025 && i !== bestIdx) continue;
-    const kx = padX + i * cell + cell / 2;
-    const isBest = i === bestIdx;
-    const strokeCol = isBest ? '#d97706' : '#0f766e';
-    const op = (0.18 + 0.82 * Math.sqrt(w)).toFixed(3);
-    const sw = (1.3 + 7 * w).toFixed(2);
-    if (i === queryIdx) {
-      parts.push('<path d="M ' + (qx - 5) + ' ' + baselineY + ' C ' + (qx - 15) + ' ' + (baselineY - 34) + ', ' + (qx + 15) + ' ' + (baselineY - 34) + ', ' + (qx + 5) + ' ' + baselineY + '" fill="none" stroke="' + strokeCol + '" stroke-width="' + sw + '" stroke-opacity="' + op + '" stroke-linecap="round"/>');
-    } else {
-      const span = queryIdx - i;
-      const lift = Math.min(arcSpace - 8, 22 + Math.sqrt(span) * 18);
-      parts.push('<path d="M ' + kx + ' ' + baselineY + ' Q ' + ((kx + qx) / 2) + ' ' + (baselineY - lift) + ' ' + qx + ' ' + baselineY + '" fill="none" stroke="' + strokeCol + '" stroke-width="' + sw + '" stroke-opacity="' + op + '" stroke-linecap="round"/>');
-    }
-    if ((isBest || topOperandSet.has(i)) && w >= 0.06) {
-      parts.push('<text x="' + kx + '" y="' + (baselineY + boxH + 14) + '" text-anchor="middle" fill="' + (isBest ? '#b45309' : '#0f766e') + '" font-size="10.5" font-family="Consolas,monospace" font-weight="700">' + Math.round(w * 100) + '%</text>');
-    }
-  }
-
-  // Tokens
-  for (let i = 0; i <= queryIdx; i++) {
-    const cx = padX + i * cell + cell / 2;
-    const rx = cx - boxW / 2;
-    const info = describeTokenPos(r, i);
-    const isQuery = i === queryIdx;
-    const isMasked = trial && i === source;
-    const isSelectedSrc = !trial && i === source;
-    const isTopOp = topOperandSet.has(i) || i === bestIdx;
-    const samePos = showCoupled && r.pos[i] === qPos && !isQuery && info.isOperand;
-
-    let fill = '#ffffff', stroke = '#cbd5e1', textCol = '#1e293b', sw = 1.2;
-    if (isMasked) { fill = '#fef2f2'; stroke = '#dc2626'; textCol = '#dc2626'; sw = 2.2; }
-    else if (isQuery) { fill = '#fffbeb'; stroke = '#d97706'; textCol = '#b45309'; sw = 2.2; }
-    else if (isTopOp) { fill = '#e6f7f4'; stroke = '#0f766e'; textCol = '#0f766e'; sw = 2; }
-    else if (samePos) { fill = '#eff6ff'; stroke = '#3b82f6'; textCol = '#1d4ed8'; sw = 1.5; }
-
-    // Place-value label above operand digits
-    if (info.isOperand && (count <= 20 || info.placeIdx % 2 === 0)) {
-      const shortPlace = info.placeName.replace('位', '').slice(0, 2);
-      parts.push('<text x="' + cx + '" y="' + (baselineY - 8) + '" text-anchor="middle" fill="' + (isTopOp ? '#0f766e' : '#64748b') + '" font-size="10" font-family="Microsoft YaHei UI,sans-serif" font-weight="' + (isTopOp ? '700' : '500') + '">' + shortPlace + '</text>');
-    }
-
-    parts.push('<g class="arc-token" data-src="' + i + '" tabindex="0" role="button" aria-label="选中' + info.full + '做蒙眼实验">');
-    parts.push('<rect x="' + rx + '" y="' + baselineY + '" width="' + boxW + '" height="' + boxH + '" rx="7" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>');
-    if (isSelectedSrc && !isQuery) {
-      parts.push('<rect x="' + (rx - 3) + '" y="' + (baselineY - 3) + '" width="' + (boxW + 6) + '" height="' + (boxH + 6) + '" rx="9" fill="none" stroke="#d97706" stroke-dasharray="3 2" stroke-width="1.5"/>');
-    }
-    parts.push('<text x="' + cx + '" y="' + (baselineY + boxH / 2 + 4.5) + '" text-anchor="middle" fill="' + textCol + '" font-size="' + (boxW <= 26 ? 11 : 13) + '" font-family="Consolas,Microsoft YaHei UI,sans-serif" font-weight="700">' + axisTok(ids[i]) + '</text>');
-    if (isMasked) {
-      parts.push('<line x1="' + (rx + 4) + '" y1="' + (baselineY + 4) + '" x2="' + (rx + boxW - 4) + '" y2="' + (baselineY + boxH - 4) + '" stroke="#dc2626" stroke-width="2"/>');
-      parts.push('<line x1="' + (rx + boxW - 4) + '" y1="' + (baselineY + 4) + '" x2="' + (rx + 4) + '" y2="' + (baselineY + boxH - 4) + '" stroke="#dc2626" stroke-width="2"/>');
-    }
-    parts.push('</g>');
-
-    if (showCoupled && (info.isOperand || isQuery)) {
-      const hasPct = (isTopOp || i === bestIdx) && weights[i] >= 0.06;
-      const pillY = baselineY + boxH + (hasPct ? 28 : 14);
-      parts.push('<text x="' + cx + '" y="' + pillY + '" text-anchor="middle" fill="' + (r.pos[i] === qPos ? '#0f766e' : '#64748b') + '" font-size="9.5" font-family="Microsoft YaHei UI,sans-serif" font-weight="' + (r.pos[i] === qPos ? '700' : '400') + '">位' + r.pos[i] + '</text>');
-    }
-  }
-
-  // Arrow + predicted token
-  const arrowX = padX + count * cell + 14;
-  parts.push('<text x="' + arrowX + '" y="' + (baselineY + boxH / 2 + 5) + '" text-anchor="middle" fill="#0f766e" font-size="18" font-weight="700">→</text>');
-  const ok = outToken === expectedToken;
-  const pFill = ok ? '#ecfdf5' : '#fef2f2';
-  const pStroke = ok ? '#059669' : '#dc2626';
-  const pText = ok ? '#059669' : '#dc2626';
-  parts.push('<rect x="' + predX + '" y="' + baselineY + '" width="' + (boxW + 10) + '" height="' + boxH + '" rx="8" fill="' + pFill + '" stroke="' + pStroke + '" stroke-width="2.2"/>');
-  parts.push('<text x="' + (predX + (boxW + 10) / 2) + '" y="' + (baselineY + boxH / 2 + 4.5) + '" text-anchor="middle" fill="' + pText + '" font-size="13" font-family="Consolas,Microsoft YaHei UI,sans-serif" font-weight="700">' + friendlyTok(outToken) + '</text>');
-
-  svg.innerHTML = parts.join('');
-}
-
-function renderDrawer(r, stepIdx, ids, weights) {
-  all('#drawer [role=tab]').forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.sub === subview)));
-  $('sub-carry').hidden = subview !== 'carry';
-  $('sub-breakdown').hidden = subview !== 'breakdown';
-  $('sub-matrix').hidden = subview !== 'matrix';
-  if (subview === 'carry') renderCarryCompare(r, stepIdx);
-  else if (subview === 'breakdown') renderBreakdown(r, stepIdx, ids, weights);
-  else renderMatrix(r, ids, weights);
-}
-
-function renderCarryCompare(r, stepIdx) {
-  const activeCol = r.forward ? (r.out.length - step) : stepIdx;
-  const width = Math.max(r.a.length, r.b.length, r.truth.length);
-  const padA = r.a.padStart(width, ' '), padB = r.b.padStart(width, ' '), padT = r.truth.padStart(width, ' ');
-  const places = Array.from({ length: width }, (_, k) => place(width - 1 - k).replace('位', '')).map(s => '<td class="vs-place">' + s + '</td>').join('');
-  const carries = Array.from({ length: width }, (_, k) => {
-    const colIdx = width - 1 - k;
-    const c = r.cols[colIdx]?.incoming || 0;
-    return '<td class="vs-carry">' + (c ? '+1' : '') + '</td>';
-  }).join('');
-  const rowA = [...padA].map((ch, k) => '<td class="' + (width - 1 - k === activeCol ? 'vs-active' : '') + '">' + (ch === ' ' ? '' : ch) + '</td>').join('');
-  const rowB = [...padB].map((ch, k) => '<td class="' + (width - 1 - k === activeCol ? 'vs-active' : '') + '">' + (ch === ' ' ? '' : ch) + '</td>').join('');
-  const rowT = [...padT].map((ch, k) => '<td class="' + (width - 1 - k === activeCol ? 'vs-active' : '') + '">' + ch + '</td>').join('');
-
-  const seqChips = r.steps.map((s, i) =>
-    (i ? '<span>→</span>' : '') + '<button type="button" class="seq-chip ' + (i === stepIdx ? 'active' : '') + '" data-step="' + (i + 1) + '">' + friendlyTok(s.token) + '</button>'
-  ).join('');
-
-  const rulerHtml = 'JK'.includes(r.m) ? (
-    '<div class="sub-card">' +
-      '<div class="side-head"><h3>为什么 J 组能突破 6 位算到 20 位？</h3><span class="mono">' + rulerScale + '× 间距</span></div>' +
-      '<p class="muted">把位置编码想象成一把刻度尺。D 组训练时相邻数位总隔 1 格，超过 6 位就抓瞎；J 组每次训练随机把尺子拉长 1×–5×，让 6 位数提前见过更大跨度的位置间距。</p>' +
-      '<label class="picker-row"><span>拖动体验训练时的位置缩放倍数</span><input id="scaleDemo" type="range" min="1" max="5" value="' + rulerScale + '"></label>' +
-      '<div class="ruler-box"><div class="ruler-ticks"></div>' +
-        [2, 1, 0].map(p => '<b class="ruler-mark" style="left:' + (90 - p * 11 * rulerScale) + '%">' + ['个', '十', '百'][p] + '</b>').join('') +
-      '</div>' +
-    '</div>'
-  ) : (
-    '<div class="sub-card">' +
-      '<h3>当前模型（' + r.m + ' 组）的位置设计</h3>' +
-      '<p>' + models[r.m][1] + '</p>' +
-      '<p class="muted">可以在顶部切换为 <b>J 组（数位对齐 + 随机缩放）</b>，对比 12 位和 20 位大数加法的效果差距。</p>' +
-    '</div>'
-  );
-
-  $('sub-carry').innerHTML =
-    '<div class="carry-layout">' +
-      '<div class="sub-card">' +
-        '<h3>人算竖式 vs 模型逐字接龙</h3>' +
-        '<div class="vertical-sum"><table class="vs-table">' +
-          '<tr><td></td>' + places + '</tr>' +
-          '<tr><td></td>' + carries + '</tr>' +
-          '<tr><td></td>' + rowA + '</tr>' +
-          '<tr><td>+</td>' + rowB + '</tr>' +
-          '<tr class="vs-line"><td>=</td>' + rowT + '</tr>' +
-        '</table></div>' +
-        '<div class="seq-strip">' + seqChips + '</div>' +
-        '<p class="muted">' + (r.reverse ? '模型从个位开始倒着往左吐字，所以先算低位再收进位，更容易学对。' : 'A 组从最高位正着猜，没看到个位就得先写最高位，遇到连续进位最容易错。') + '</p>' +
-      '</div>' +
-      rulerHtml +
-    '</div>';
-
-  const slider = $('scaleDemo');
-  if (slider) {
-    slider.oninput = function () {
-      rulerScale = +this.value;
-      renderCarryCompare(r, stepIdx);
-    };
-  }
-}
-
-function stripHtml(arr) {
-  const sub = Array.from(arr.slice(0, 32));
-  const peak = Math.max(...sub.map(Math.abs)) || 1;
-  return '<div class="vec-strip">' + sub.map((v, i) =>
-    '<i title="第 ' + (i + 1) + ' 维：' + v.toFixed(3) + '" style="background:' + (v < 0 ? '#d97706' : '#0f766e') + ';opacity:' + (.16 + .84 * Math.sqrt(Math.abs(v) / peak)) + '"></i>'
-  ).join('') + '</div>';
-}
-
-function renderBreakdown(r, stepIdx, ids, weights) {
-  const s = r.steps[stepIdx];
-  const qIdx = ids.length - 1;
-  const qInfo = describeTokenPos(r, qIdx);
-  const headIdx = 4 * layer + head;
-  const top4 = Array.from(weights, (w, i) => ({ i, w, info: describeTokenPos(r, i), raw: r.scores[qIdx][headIdx][i] }))
-    .sort((a, b) => b.w - a.w)
-    .slice(0, 4);
-  const samePos = ids.map((_, i) => i).filter(i => i !== qIdx && r.pos[i] === r.pos[qIdx]);
-  const activeProb = trial ? trial.prob : s.prob;
-  const top5 = Array.from(activeProb, (p, i) => ({ i, p, logit: (trial ? trial.rawScores : s.rawScores)[i] }))
-    .sort((a, b) => b.p - a.p)
-    .slice(0, 5);
-
-  const layerCards = [0, 1, 2, 3].map(lIdx => {
-    const ld = s.layers[lIdx];
-    const attNorm = l2(ld.attention).toFixed(1);
-    const ffNorm = l2(ld.delta).toFixed(1);
-    let bestH = 0, bestW = -1, bestSrc = 0;
-    for (let hh = 0; hh < 4; hh++) {
-      const wRow = s.att[4 * lIdx + hh];
-      for (let i = 0; i < ids.length; i++) {
-        if (describeTokenPos(r, i).isOperand && wRow[i] > bestW) {
-          bestW = wRow[i]; bestH = hh; bestSrc = i;
-        }
-      }
-    }
-    const bestDesc = describeTokenPos(r, bestSrc);
-    return '<button type="button" class="layer-tile ' + (lIdx === layer ? 'active' : '') + '" data-layer="' + lIdx + '">' +
-      '<strong>第 ' + (lIdx + 1) + ' 层' + (lIdx === layer ? '（当前）' : '') + '</strong>' +
-      '<span>' + (bestH + 1) + ' 号头最看 ' + bestDesc.short + '「' + friendlyTok(ids[bestSrc]) + '」(' + pct1(bestW) + ')</span>' +
-      '<span class="muted">特征更新幅：注意力 ' + attNorm + ' · 前馈 ' + ffNorm + '</span>' +
-    '</button>';
-  }).join('');
-
-  $('sub-breakdown').innerHTML =
-    '<div class="breakdown-grid">' +
-      '<div class="sub-card">' +
-        '<div><span class="step-badge">1</span> <strong style="margin-left:6px">字符变向量 + 位置编码</strong></div>' +
-        '<p class="muted">把站位字符「' + friendlyTok(ids[qIdx]) + '」变成 128 维向量（青色为正、橙色为负），旋转位置编号为 <b>' + r.pos[qIdx] + '</b>。</p>' +
-        stripHtml(r.embeddings[qIdx]) +
-        '<p class="muted">' + (samePos.length ? '题面里共享同一个位置编号的有：' + samePos.map(i => describeTokenPos(r, i).short + '「' + friendlyTok(ids[i]) + '」').join('、') : '这个位置编号目前只出现一次。') + '</p>' +
-      '</div>' +
-      '<div class="sub-card">' +
-        '<div class="side-head"><div><span class="step-badge">2</span> <strong style="margin-left:6px">Q·K 打分 → Softmax 权重</strong></div>' +
-        '<button type="button" class="text-btn" data-act="qkv">看原始向量</button></div>' +
-        '<table class="mini-table"><thead><tr><th>前文来源</th><th>匹配分</th><th>权重</th></tr></thead><tbody>' +
-          top4.map((item, k) => '<tr class="' + (k === 0 ? 'top-row' : '') + '"><td>' + item.info.short + '「' + friendlyTok(ids[item.i]) + '」</td><td>' + (trial && item.i === source ? '已屏蔽' : item.raw.toFixed(2)) + '</td><td>' + pct1(item.w) + '</td></tr>').join('') +
-        '</tbody></table>' +
-      '</div>' +
-      '<div class="sub-card">' +
-        '<div><span class="step-badge">3</span> <strong style="margin-left:6px">4 层网络逐层接力加工</strong></div>' +
-        '<p class="muted">每一层都包含“4 个头各自读数 + 前馈网络算进位”。点任意一层可切换上方连线图：</p>' +
-        '<div class="layer-grid">' + layerCards + '</div>' +
-      '</div>' +
-      '<div class="sub-card">' +
-        '<div><span class="step-badge">4</span> <strong style="margin-left:6px">最终打分 → 挑最高分写出</strong></div>' +
-        '<p class="muted">第 4 层输出 16 个符号的原始得分（Logits），经 Softmax 变成概率后选最高分「' + friendlyTok(trial ? trial.token : s.token) + '」。</p>' +
-        '<table class="mini-table"><thead><tr><th>候选符号</th><th>原始分 Logit</th><th>概率</th></tr></thead><tbody>' +
-          top5.map((item, k) => '<tr class="' + (k === 0 ? 'top-row' : '') + '"><td>' + friendlyTok(item.i) + '</td><td>' + (item.logit >= 0 ? '+' : '') + item.logit.toFixed(2) + '</td><td>' + rate(item.p) + '</td></tr>').join('') +
-        '</tbody></table>' +
-      '</div>' +
-    '</div>';
-}
-
-function renderMatrix(r, ids) {
-  const headIdx = 4 * layer + head;
-  const count = ids.length;
-  const qRow = count - 1;
-  const top3 = Array.from(r.matrices[qRow][headIdx], (w, j) => ({ w, j }))
-    .filter(x => describeTokenPos(r, x.j).isOperand)
-    .sort((a, b) => b.w - a.w)
-    .slice(0, 3)
-    .map(x => x.j);
-
-  $('sub-matrix').innerHTML =
-    '<div class="matrix-wrap">' +
-      '<p class="muted">第 ' + (layer + 1) + ' 层 ' + (head + 1) + ' 号头的完整因果矩阵：每一行是站位，每一列是回头看的字；写字时不能偷看后面的答案，所以右上角永远空白。</p>' +
-      '<div class="legend-bar">' +
-        '<span class="legend-item"><i class="swatch-box amber"></i><strong>黄色横框</strong> = 当前选中的这一步所在行</span>' +
-        '<span class="legend-item"><i class="swatch-box red"></i><strong>红色小框</strong> = 这一步最盯住的前 3 个输入数字</span>' +
-      '</div>' +
-      '<div class="matrix-scroll"><canvas id="matrixCanvas"></canvas></div>' +
-      '<div class="muted mono" id="matrixHover">把鼠标移到格子上，查看模型从哪个字回头看哪个字。</div>' +
-    '</div>';
-
-  const cv = $('matrixCanvas');
-  const g = cv.getContext('2d');
-  const tile = Math.max(10, Math.min(28, Math.floor(620 / count)));
-  const gap = 42;
-  const size = gap + tile * count + 12;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  cv.width = size * dpr;
-  cv.height = size * dpr;
-  cv.style.width = size + 'px';
-  cv.style.height = size + 'px';
-  g.scale(dpr, dpr);
-  g.fillStyle = '#f8fafc';
-  g.fillRect(0, 0, size, size);
-
-  const stops = [[237, 242, 247], [94, 194, 185], [15, 118, 110]];
-  const tint = w => {
-    const t = Math.sqrt(w);
-    const k = t < .6 ? 0 : 1;
-    const u = k === 0 ? t / .6 : (t - .6) / .4;
-    return 'rgb(' + stops[k].map((v, c) => Math.round(v + (stops[k + 1][c] - v) * u)).join(',') + ')';
-  };
-
-  g.font = Math.min(12, Math.max(9, tile * .5)) + 'px Consolas,"Microsoft YaHei UI",sans-serif';
-  g.textBaseline = 'middle';
-  for (let i = 0; i < count; i++) {
-    const row = r.matrices[i][headIdx];
-    for (let j = 0; j <= i; j++) {
-      g.fillStyle = tint(row[j]);
-      g.fillRect(gap + j * tile, gap + i * tile, tile - 1, tile - 1);
-    }
-    const lbl = axisTok(ids[i]);
-    g.fillStyle = '#1e293b';
-    g.textAlign = 'right';
-    g.fillText(lbl, gap - 8, gap + i * tile + tile / 2);
-    g.textAlign = 'center';
-    g.fillText(lbl, gap + i * tile + tile / 2, gap - 14);
-  }
-  g.strokeStyle = '#d97706';
-  g.lineWidth = 2;
-  g.strokeRect(gap, gap + qRow * tile, tile * count, tile);
-  for (const j of top3) {
-    g.strokeStyle = '#dc2626';
-    g.lineWidth = 2;
-    g.strokeRect(gap + j * tile, gap + qRow * tile, tile, tile);
-  }
-
-  cv.onmousemove = e => {
-    const rect = cv.getBoundingClientRect();
-    const x = Math.floor((e.clientX - rect.left - gap) / tile);
-    const y = Math.floor((e.clientY - rect.top - gap) / tile);
-    if (x >= 0 && x < count && y >= 0 && y < count) {
-      const yInfo = describeTokenPos(r, y), xInfo = describeTokenPos(r, x);
-      $('matrixHover').textContent = x > y
-        ? '站在 ' + yInfo.short + '「' + friendlyTok(ids[y]) + '」→ 无法偷看后面的「' + friendlyTok(ids[x]) + '」（因果遮罩）'
-        : '站在 ' + yInfo.short + '「' + friendlyTok(ids[y]) + '」→ 回头看 ' + xInfo.short + '「' + friendlyTok(ids[x]) + '」 · 权重 ' + (r.matrices[y][headIdx][x] * 100).toFixed(2) + '%';
-    }
-  };
-}
-
-function showQkvModal() {
-  if (!run) return;
-  const ids = getIdsForStep(run, step - 1);
-  const i = ids.length - 1, j = source, off = head * 32, headIdx = 4 * layer + head;
-  const q = run.qkv[layer][i], k = run.qkv[layer][j];
-  const row = (trial || run.steps[step - 1]).att[headIdx];
-  let dot = 0;
-  for (let d = 0; d < 32; d++) dot += q[off + d] * k[128 + off + d];
-  modal('Q、K、V 内部计算细节',
-    '<p>第 ' + (layer + 1) + ' 层 ' + (head + 1) + ' 号头：<b>' + describeTokenPos(run, i).full + '</b> 回头读取 <b>' + describeTokenPos(run, j).full + '</b>。</p>' +
-    '<h3>1. 查询 Q 与键 K 匹配打分</h3>' +
-    stripHtml(q.slice(off, off + 32)) + stripHtml(k.slice(128 + off, 160 + off)) +
-    '<div class="kv mono">32 维内积 = ' + dot.toFixed(4) + '；除以 √32 得到原始分 ' + run.scores[i][headIdx][j].toFixed(4) + '。</div>' +
-    '<h3>2. Softmax 归一化</h3>' +
-    '<div class="kv">' + (trial ? '当前连接已被手动屏蔽，权重强制为 0%，其余位置重新分配总和 100%。' : '经过 Softmax 后，这条连接分到 <b>' + rate(row[j]) + '</b> 的注意力。') + '</div>' +
-    '<h3>3. 乘以值向量 V 汇总带回</h3>' +
-    stripHtml(k.slice(256 + off, 288 + off)) +
-    '<div class="kv">用权重 ' + rate(row[j]) + ' 乘以上面这个 32 维值向量 V，与其他位置相加，得到这一步读取到的全部信息。</div>');
-}
-
-/* Tab 2: Compare Page */
-let comparePair = ['35847', '27635'], batchResults = [];
-function comparePage(previousRange) {
-  $('compare').innerHTML =
-    '<div class="page-head"><div><h1>模型同屏打擂台</h1><p class="lead">同一道加法题，让不同写法和位置编码的模型当场同台计算。</p></div>' +
-    '<button class="seed-chip" type="button" data-act="config"><i data-i="Settings2"></i>训练种子 ' + seed + '</button></div>' +
-    '<form class="panel compare-form" id="match">' +
-      '<label class="field"><span>加数 A</span><input inputmode="numeric" maxlength="24" id="ca" value="' + comparePair[0] + '"></label>' +
-      '<span class="op-plus">+</span>' +
-      '<label class="field"><span>加数 B</span><input inputmode="numeric" maxlength="24" id="cb" value="' + comparePair[1] + '"></label>' +
-      '<label class="field"><span>对比组</span><select class="std-select" id="range"><option value="ABDJ">核心 4 组（A / B / D / J）</option><option value="ABCDEFGHIJK">全部 11 个模型</option><option value="DEFG">补零对照（D / E / F / G）</option><option value="DFJK">随机缩放对照（D / F / J / K）</option></select></label>' +
-      '<button class="cta-btn" type="submit">' + icon('Play') + '开始同屏对比</button>' +
-      '<div class="presets-row" style="flex-basis:100%"><span class="muted">快速切换：</span>' +
-        '<button type="button" class="preset-btn" data-cpreset="default">五位进位</button>' +
-        '<button type="button" class="preset-btn" data-cpreset="chain">连续进位 199999+100001</button>' +
-        '<button type="button" class="preset-btn" data-cpreset="long12">十二位外推</button>' +
-        '<button type="button" class="preset-btn" data-cpreset="long20">二十位极限</button>' +
-      '</div>' +
-    '</form>' +
-    '<div class="res-head"><h2>各模型作答结果</h2><div id="comparisonStatus" class="muted"></div></div>' +
-    '<div class="compare-cards" id="cards"></div>';
-  all('#compare [data-i]').forEach(n => { n.outerHTML = icon(n.dataset.i); });
-  if (previousRange) $('range').value = previousRange;
-  $('match').onsubmit = e => { e.preventDefault(); compare(); };
-  if (!busy) compare(); else $('comparisonStatus').textContent = '等待模型空闲…';
-}
-
-async function compare() {
-  if (busy) return;
-  const pair = read($('ca'), $('cb'));
-  if (!pair) return;
-  comparePair = pair;
-  const modes = [...$('range').value], cards = $('cards'), statusEl = $('comparisonStatus');
-  cards.innerHTML = '';
-  batchResults = [];
-  setBusy(true);
-  try {
-    for (const m of modes) {
-      if (page !== 'compare' || !cards.isConnected) break;
-      statusEl.textContent = '正在运行 ' + m + ' 组…';
-      const r = await calculate(m, ...pair, seed);
-      batchResults.push(r);
-      let ans = r.answer;
-      if (!r.correct && r.raw && ans.length === r.truth.length) {
-        ans = [...ans].map((v, i) => v === r.truth[i] ? v : '<mark>' + v + '</mark>').join('');
-      }
-      cards.insertAdjacentHTML('beforeend',
-        '<article class="panel match-card">' +
-          '<div class="res-head"><h3>' + badge(m) + models[m][0] + '</h3>' + flag(r.correct) + '</div>' +
-          '<div class="res-big ' + (r.correct ? '' : 'bad') + '" style="font-size:' + (ans.length > 13 ? 20 : 28) + 'px">' + ans + '</div>' +
-          '<p class="muted">' + models[m][1] + '</p>' +
-          '<div class="res-head"><span class="mono muted">' + r.ms.toFixed(1) + ' ms</span><button type="button" class="text-btn" data-switch="' + m + '">查看它的思考过程 ' + icon('ArrowRight') + '</button></div>' +
-        '</article>');
-    }
-    if (batchResults.length) {
-      statusEl.innerHTML = '标准答案 ' + mono(batchResults[0].truth) + ' · 答对 <b>' + batchResults.filter(r => r.correct).length + ' / ' + modes.length + '</b>';
-    }
-  } catch (e) {
-    statusEl.textContent = e.message;
-  } finally {
-    setBusy(false);
-  }
-}
-
-/* Tab 3: Research Page */
-let metric = 'length', selected = ['D', 'G', 'H', 'J'], dataSeed = -1, carryType = 'relay';
-const metricLabels = { length: '长度泛化（1–20 位）', carry: '进位传播测试', trace: '训练过程曲线', extra: '独立补充实验' };
-const carryOptions = {
-  relay: ['连续传递进位', '个位先产生进位，其余进位列两数之和恰好为 9，必须等低位进位一层层传上去。'],
-  direct: ['各列独立进位', '每一列本身相加都满 10，不需要等低位传来 1 就能单独进位。'],
-  off: ['取消首次进位（对照）', '把连续传递题的个位减 1，整道题不再触发进位，用来排除“数字长相”干扰。'],
+const metricLabels = {
+  length: '长度泛化（1–20 位）',
+  carry: '连环进位专项测试',
+  trace: '训练过程曲线',
+  extra: '独立补充复核（J vs K）',
 };
-const seriesColors = ['#0f766e', '#2563eb', '#d97706', '#7c3aed', '#db2777', '#059669', '#dc2626', '#0284c7', '#65a30d', '#475569', '#9333ea'];
-function mcolor(m) { return seriesColors['JGDHEFBCAIK'.indexOf(m)]; }
-function arr(m) {
+const carryOptions = {
+  relay: ['连续传递进位', '个位先产生进位，其余列相加恰好为 9，必须等低位一层层把 1 传上去。'],
+  direct: ['各列独立进位', '每一列本身相加都满 10，不需要等低位传来进位。'],
+  off: ['取消首次进位（对照）', '把连续传递题个位减 1，不再触发进位，用来排除“数字长相”影响。'],
+};
+const seriesColors = ['#0f766e', '#2563eb', '#d97706', '#dc2626', '#7c3aed', '#db2777', '#059669', '#0284c7', '#65a30d', '#475569', '#9333ea'];
+function mcolor(m) { return seriesColors['JDABGHEFCIK'.indexOf(m)]; }
+function seriesArr(m) {
   if (metric === 'length') return stats[m].map(s => s.length);
   if (metric === 'trace') return stats[m].map(s => s.trace.map(r => r[1] / 2305 * 100));
   if (metric === 'extra') return stats[m].map(s => s.extra);
@@ -953,47 +660,95 @@ function arr(m) {
 }
 function dataVal(r, i) { return dataSeed < 0 ? median(r.map(row => row[i])) : r[dataSeed][i]; }
 
-function researchPage() {
+function renderResults() {
+  const j6 = median(stats.J.map(s => s.length[5])).toFixed(1);
   const j10 = median(stats.J.map(s => s.length[9])).toFixed(1);
   const j12 = median(stats.J.map(s => s.length[11])).toFixed(1);
   const j15 = median(stats.J.map(s => s.length[14])).toFixed(1);
   const j20 = median(stats.J.map(s => s.length[19])).toFixed(1);
+  const jSeeds20 = stats.J.map(s => s.length[19].toFixed(1) + '%').join(' / ');
   const aCarry5 = median(stats.A.map(s => s.carry.relay[4])).toFixed(1);
   const bCarry5 = median(stats.B.map(s => s.carry.relay[4])).toFixed(1);
-  const d10 = median(stats.D.map(s => s.length[9])).toFixed(1);
-  const jSeeds20 = stats.J.map(s => s.length[19].toFixed(1) + '%').join(' / ');
+
+  const evoMeta = [
+    { m: 'A', tag: '起点 · 基线', title: '普通正序', best: false },
+    { m: 'B', tag: '第 1 步改进', title: '答案倒着写', best: false },
+    { m: 'D', tag: '第 2 步改进', title: '倒着写 + 数位对齐', best: false },
+    { m: 'J', tag: '第 3 步 · 最佳', title: '对齐 + 随机缩放', best: true },
+  ];
 
   const kpis =
     '<div class="kpi-grid">' +
-      '<div class="panel kpi-card"><span class="muted">J 组 12 位外推准确率</span><div class="kpi-num">' + j12 + '%</div><p class="muted">只训 1–6 位：10 位 ' + j10 + '%，15 位 ' + j15 + '%，20 位 ' + j20 + '%。</p></div>' +
-      '<div class="panel kpi-card"><span class="muted">倒序破解 5 级连环进位</span><div class="kpi-num">' + aCarry5 + '% → ' + bCarry5 + '%</div><p class="muted">6 位数连环进位题上，正序 A 组几乎全崩，改为倒序 B 组立刻接近满分。</p></div>' +
-      '<div class="panel kpi-card"><span class="muted">10 位外推三步跃迁</span><div class="kpi-num">0% → ' + d10 + '% → ' + j10 + '%</div><p class="muted">普通倒序 B 组（0%）→ 数位对齐 D 组（' + d10 + '%）→ 随机缩放 J 组（' + j10 + '%）。</p></div>' +
-      '<div class="panel kpi-card"><span class="muted">诚实记录能力边界</span><div class="kpi-num">' + jSeeds20 + '</div><p class="muted">20 位外推受随机种子波动影响大，真实工程中精确计算仍需代码/工具兜底。</p></div>' +
+      '<div class="panel kpi-card"><span class="muted">J 组 10 位外推中位数</span><div class="kpi-num">' + j10 + '%</div><p class="muted">训练时只见过 1–6 位题，12 位仍有 ' + j12 + '%。</p></div>' +
+      '<div class="panel kpi-card"><span class="muted">J 组 15 位外推中位数</span><div class="kpi-num">' + j15 + '%</div><p class="muted">普通正序 A 组与倒序 B 组此时均为 0%。</p></div>' +
+      '<div class="panel kpi-card"><span class="muted">5 级连环进位（6 位数）</span><div class="kpi-num">' + aCarry5 + '% → ' + bCarry5 + '%</div><p class="muted">只把答案改成倒着写，A 组到 B 组就大幅反转。</p></div>' +
+      '<div class="panel kpi-card"><span class="muted">诚实边界：20 位三次种子</span><div class="kpi-num sm">' + jSeeds20 + '</div><p class="muted">中位数 ' + j20 + '%，说明受训练随机性影响明显。</p></div>' +
+    '</div>';
+
+  const evoHtml =
+    '<div class="evolution-grid">' +
+      evoMeta.map(item => {
+        const rows = stats[item.m].map(s => s.length);
+        const v6 = median(rows.map(r => r[5])).toFixed(1) + '%';
+        const v10 = median(rows.map(r => r[9])).toFixed(1) + '%';
+        const v15 = median(rows.map(r => r[14])).toFixed(1) + '%';
+        const v20 = median(rows.map(r => r[19])).toFixed(1) + '%';
+        return '<div class="evo-card ' + (item.best ? 'best' : '') + '">' +
+          '<div class="evo-step">' + item.tag + '</div>' +
+          '<div class="evo-title">' + badge(item.m) + '<span>' + item.title + '</span></div>' +
+          '<div class="evo-stats">' +
+            '<div>6 位<strong>' + v6 + '</strong></div>' +
+            '<div>10 位<strong>' + v10 + '</strong></div>' +
+            '<div>15 位<strong>' + v15 + '</strong></div>' +
+            '<div>20 位<strong>' + v20 + '</strong></div>' +
+          '</div>' +
+        '</div>';
+      }).join('') +
     '</div>';
 
   const modes = [...(metric === 'extra' ? 'DFJK' : metric === 'trace' ? 'ABCDEFGHIJK' : 'ABCDEFGHIJ')];
   const captions = {
-    length: ['只学到 6 位，加数变长到 20 位还能算对吗？', '7 至 20 位每档测试 1,000 道全新题（等长与不等长各半），按较长加数位数统计。'],
-    trace: ['训练过程中哪一步突然“开窍”？', '所有模型统一训练 4,000 步，用同一组 2,305 道验证题追踪准确率曲线。'],
-    carry: ['进位链越来越长时，谁会率先崩溃？', '每档 200 道六位数加法。' + carryOptions[carryType][1]],
-    extra: ['独立补充测试（预留最高进位有效吗？）', '在全新的 4,000 道测试题（7/10/15/20 位各 1,000 题）上复核 J 组与 K 组。'],
+    length: ['只学 1–6 位，位数拉长到 20 位时谁还能算对？', '7 至 20 位每档测试 1,000 道全新题（等长与不等长各半），按较长加数位数统计。'],
+    carry: ['同样是 6 位数，进位越多谁越容易出错？', '每档 200 道六位数加法。' + carryOptions[carryType][1]],
+    trace: ['训练 4,000 步的过程中，模型什么时候突然学会？', '统一用同一组 2,305 道验证题追踪训练进度。'],
+    extra: ['独立补充复核：再预留一位最高进位会更好吗？', '在全新的 4,000 道题（7 / 10 / 15 / 20 位各 1,000 题）上测试，结论是 K 组不稳定。'],
   };
   const title = captions[metric];
-  const ticks = metric === 'trace' ? stats.A[0].trace.map(r => r[0]) : metric === 'extra' ? [7, 10, 15, 20] : Array.from({ length: metric === 'length' ? 20 : 5 }, (_, i) => i + 1);
+  const ticks = metric === 'trace'
+    ? stats.A[0].trace.map(r => r[0])
+    : metric === 'extra'
+      ? [7, 10, 15, 20]
+      : Array.from({ length: metric === 'length' ? 20 : 5 }, (_, i) => i + 1);
   const unit = metric === 'trace' ? '训练步数' : metric === 'carry' ? (carryType === 'off' ? '原进位列数' : '进位列数') : '加数位数';
 
-  $('research').innerHTML =
-    '<div class="page-head"><div><h1>实验发现与数据</h1><p class="lead">十组主实验 + 一组补充实验共 33 次训练、90 万条逐题预测核验。</p></div>' +
-    '<select id="dataSeed" aria-label="统计方式" class="std-select" style="width:auto">' + [-1, 0, 1, 2].map(i => '<option value="' + i + '" ' + (dataSeed === i ? 'selected' : '') + '>' + (i === -1 ? '三次训练中位数' : '仅看种子 ' + seeds[i]) + '</option>').join('') + '</select></div>' +
+  $('results').innerHTML =
+    '<div class="page-head"><div><h1>实验数据与结论</h1><p class="lead">共 10 组主实验 + 1 组补充实验、33 次训练、903,300 条逐题核验预测（训练仅 1–6 位，J 组 6 位中位数 ' + j6 + '%）。</p></div>' +
+    '<select id="dataSeed" aria-label="统计方式" class="std-select" style="width:auto">' +
+      [-1, 0, 1, 2].map(i => '<option value="' + i + '" ' + (dataSeed === i ? 'selected' : '') + '>' + (i === -1 ? '三次训练中位数（默认）' : '仅看种子 ' + seeds[i]) + '</option>').join('') +
+    '</select></div>' +
     kpis +
-    '<div class="metric-tabs">' + Object.keys(metricLabels).map(k => '<button type="button" class="' + (metric === k ? 'active' : '') + '" data-metric="' + k + '">' + metricLabels[k] + '</button>').join('') + '</div>' +
-    '<div class="panel" style="margin-bottom:16px"><h2>' + title[0] + '</h2><p class="muted" style="margin-top:4px">' + title[1] + '</p>' +
-      '<div class="legend-pills">' + modes.map(m => '<button type="button" class="pill" aria-pressed="' + selected.includes(m) + '" data-legend="' + m + '" style="--series:' + mcolor(m) + '"><i></i>' + m + ' · ' + models[m][0].replace('（推荐）', '') + '</button>').join('') + '</div>' +
+    evoHtml +
+    '<div class="metric-tabs">' +
+      Object.keys(metricLabels).map(k => '<button type="button" class="' + (metric === k ? 'active' : '') + '" data-metric="' + k + '">' + metricLabels[k] + '</button>').join('') +
+    '</div>' +
+    '<div class="panel">' +
+      '<h2>' + title[0] + '</h2><p class="muted" style="margin-top:4px">' + title[1] + '</p>' +
+      '<div class="legend-pills">' +
+        modes.map(m => '<button type="button" class="pill" aria-pressed="' + selected.includes(m) + '" data-legend="' + m + '" style="--series:' + mcolor(m) + '"><i></i>' + m + ' · ' + models[m][0].replace('（最佳）', '') + '</button>').join('') +
+      '</div>' +
       '<div id="graph"></div><div id="point" aria-live="polite"></div>' +
     '</div>' +
-    '<div class="panel"><h2>各组完整准确率数据表</h2><div class="table-scroll"><table class="data-table"><thead><tr><th>模型</th>' + ticks.map(i => '<th>' + i + (metric === 'trace' ? '步' : metric === 'carry' ? '列' : '位') + '</th>').join('') + '</tr></thead><tbody>' +
-      modes.map(m => '<tr><th>' + badge(m) + models[m][0].replace('（推荐）', '') + '</th>' + ticks.map((_, i) => '<td>' + absRate(dataVal(arr(m), i)) + '</td>').join('') + '</tr>').join('') +
-    '</tbody></table></div></div>';
+    '<div class="panel"><h2>各组完整准确率数据表</h2><div class="table-scroll"><table class="data-table"><thead><tr><th>模型</th>' +
+      ticks.map(i => '<th>' + i + (metric === 'trace' ? '步' : metric === 'carry' ? '列' : '位') + '</th>').join('') +
+      '</tr></thead><tbody>' +
+      modes.map(m => '<tr class="' + (m === 'J' ? 'row-best' : '') + '"><th>' + badge(m) + models[m][0].replace('（最佳）', '') + '</th>' +
+        ticks.map((_, i) => {
+          const val = dataVal(seriesArr(m), i);
+          const cls = val >= 90 ? 'cell-hi' : val === 0 ? 'cell-zero' : '';
+          return '<td class="' + cls + '">' + absRate(val) + '</td>';
+        }).join('') +
+      '</tr>').join('') +
+      '</tbody></table></div></div>';
 
   if (metric === 'carry') {
     const choice = document.createElement('select');
@@ -1002,21 +757,25 @@ function researchPage() {
     choice.setAttribute('aria-label', '进位方式');
     for (const [k, v] of Object.entries(carryOptions)) choice.add(new Option(v[0], k));
     choice.value = carryType;
-    choice.onchange = () => { carryType = choice.value; researchPage(); };
-    one('#research .metric-tabs').appendChild(choice);
+    choice.onchange = () => { carryType = choice.value; renderResults(); };
+    one('#results .metric-tabs').appendChild(choice);
   }
-  $('dataSeed').onchange = e => { dataSeed = +e.target.value; researchPage(); };
+  $('dataSeed').onchange = e => { dataSeed = +e.target.value; renderResults(); };
 
-  const graph = $('graph'), active = modes.filter(m => selected.includes(m));
-  function chart() {
+  const graph = $('graph');
+  const active = modes.filter(m => selected.includes(m));
+  function drawChart() {
     if (!graph.isConnected) return;
-    const w = graph.clientWidth, h = 290, margin = w < 560 ? 44 : 56;
-    const x = i => margin + (w - margin - 20) * (ticks[i] - ticks[0]) / (ticks[ticks.length - 1] - ticks[0]);
-    const y = v => h - 34 - (h - 52) * v / 100;
+    const w = graph.clientWidth;
+    const h = 300;
+    const left = w < 560 ? 44 : 54;
+    const right = 48;
+    const x = i => left + (w - left - right) * (ticks[i] - ticks[0]) / (ticks[ticks.length - 1] - ticks[0]);
+    const y = v => h - 34 - (h - 54) * v / 100;
     let svg = '';
     for (let i = 0; i <= 100; i += 20) {
-      svg += '<text x="' + (margin - 8) + '" y="' + (y(i) + 4) + '" text-anchor="end" fill="#64748b" font-size="11">' + i + '%</text>';
-      svg += '<path stroke="#e2e8f0" d="M' + margin + ' ' + y(i) + ' H' + (w - 18) + '"/>';
+      svg += '<text x="' + (left - 8) + '" y="' + (y(i) + 4) + '" text-anchor="end" fill="#64748b" font-size="11">' + i + '%</text>';
+      svg += '<path stroke="#e2e8f0" d="M' + left + ' ' + y(i) + ' H' + (w - right) + '"/>';
     }
     ticks.forEach((t, i) => {
       if (metric === 'trace' && i < 3 && i !== 0) return;
@@ -1025,70 +784,87 @@ function researchPage() {
     });
     if (metric === 'length') {
       const border = (x(5) + x(6)) / 2;
-      svg += '<rect x="' + margin + '" y="18" width="' + (border - margin) + '" height="' + (h - 52) + '" fill="#0f766e" opacity=".06"/>';
-      svg += '<path stroke="#0f766e" stroke-dasharray="4 4" d="M' + border + ' 18 V' + (h - 34) + '"/>';
-      svg += '<text x="' + ((margin + border) / 2) + '" y="36" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">训练范围 (1–6位)</text>';
-      svg += '<text x="' + ((border + w - 20) / 2) + '" y="36" text-anchor="middle" fill="#64748b" font-size="11">未见过的外推测试区 (7–20位)</text>';
+      svg += '<rect x="' + left + '" y="20" width="' + (border - left) + '" height="' + (h - 54) + '" fill="#0f766e" opacity=".06"/>';
+      svg += '<path stroke="#0f766e" stroke-dasharray="4 4" d="M' + border + ' 20 V' + (h - 34) + '"/>';
+      svg += '<text x="' + ((left + border) / 2) + '" y="36" text-anchor="middle" fill="#0f766e" font-size="11" font-weight="700">训练范围 (1–6位)</text>';
+      svg += '<text x="' + ((border + w - right) / 2) + '" y="36" text-anchor="middle" fill="#64748b" font-size="11">未见过的外推测试区 (7–20位)</text>';
     }
+
+    const endLabels = [];
     for (const m of active) {
-      const r = arr(m), pts = ticks.map((_, i) => [x(i), y(dataVal(r, i))]);
-      svg += '<polyline fill="none" stroke-linejoin="round" stroke="' + mcolor(m) + '" stroke-width="2.6" points="' + pts.join(' ') + '"/>';
-      svg += pts.map(([cx, cy]) => '<circle cx="' + cx + '" cy="' + cy + '" r="3.6" fill="' + mcolor(m) + '"/>').join('');
+      const r = seriesArr(m);
+      const pts = ticks.map((_, i) => [x(i), y(dataVal(r, i))]);
+      svg += '<polyline fill="none" stroke-linejoin="round" stroke="' + mcolor(m) + '" stroke-width="' + (m === 'J' ? 3.2 : 2.5) + '" points="' + pts.join(' ') + '"/>';
+      svg += pts.map(([cx, cy]) => '<circle cx="' + cx + '" cy="' + cy + '" r="' + (m === 'J' ? 4 : 3.2) + '" fill="' + mcolor(m) + '"/>').join('');
+      const last = pts[pts.length - 1];
+      endLabels.push({ m, lx: last[0] + 8, ly: last[1], val: dataVal(r, ticks.length - 1), color: mcolor(m) });
     }
-    graph.innerHTML = '<svg width="100%" height="' + h + '" role="img" aria-label="' + title[0] + '">' + svg + '<line id="cursor" y1="14" y2="' + (h - 30) + '" stroke="#475569" stroke-dasharray="4 3"/></svg>';
+    // Simple vertical de-overlap for end-of-line group badges
+    endLabels.sort((a, b) => a.ly - b.ly);
+    for (let i = 1; i < endLabels.length; i++) {
+      if (endLabels[i].ly - endLabels[i - 1].ly < 15) {
+        endLabels[i].ly = Math.min(h - 34, endLabels[i - 1].ly + 15);
+      }
+    }
+    for (const lb of endLabels) {
+      svg += '<text x="' + lb.lx + '" y="' + (lb.ly + 4) + '" fill="' + lb.color + '" font-size="12" font-weight="700" font-family="Consolas,monospace">' + lb.m + ' ' + Math.round(lb.val) + '%</text>';
+    }
+
+    graph.innerHTML = '<svg width="100%" height="' + h + '" role="img" aria-label="' + title[0] + '">' + svg + '<line id="cursor" y1="18" y2="' + (h - 32) + '" stroke="#475569" stroke-dasharray="4 3"/></svg>';
     function inspect(i) {
       const bar = $('cursor');
       bar.setAttribute('x1', x(i));
       bar.setAttribute('x2', x(i));
-      $('point').innerHTML = '<strong>' + unit + ' ' + ticks[i] + '：</strong>' + active.map(m => '<span style="color:' + mcolor(m) + ';font-weight:700">' + m + ' ' + absRate(dataVal(arr(m), i)) + '</span>').join('');
+      $('point').innerHTML = '<strong>' + unit + ' ' + ticks[i] + '：</strong>' + active.map(m => '<span style="color:' + mcolor(m) + ';font-weight:700">' + m + ' ' + absRate(dataVal(seriesArr(m), i)) + '</span>').join('');
     }
     graph.onpointermove = e => {
-      let j = 0;
+      let best = 0;
       const xx = e.clientX - graph.getBoundingClientRect().left;
-      for (let i = 1; i < ticks.length; i++) if (Math.abs(xx - x(i)) < Math.abs(xx - x(j))) j = i;
-      inspect(j);
+      for (let i = 1; i < ticks.length; i++) if (Math.abs(xx - x(i)) < Math.abs(xx - x(best))) best = i;
+      inspect(best);
     };
     inspect(ticks.length - 1);
   }
-  chart();
-  window.onresize = chart;
+  drawChart();
+  window.onresize = drawChart;
 }
 
 /* Navigation & Modals */
 function navigate() {
   const next = location.hash.slice(1);
-  page = ['research', 'compare'].includes(next) ? next : 'lab';
+  page = ['steps', 'results'].includes(next) ? next : 'arena';
   pause();
   all('main > section').forEach(el => { el.hidden = el.id !== page; });
   all('.topnav a').forEach(el => el.classList.toggle('active', el.dataset.nav === page));
-  if (page === 'compare') {
-    if (run) comparePair = [run.a, run.b];
-    comparePage();
-  } else if (page === 'research') {
-    researchPage();
-  } else if (run) {
-    render();
-  } else if (!busy) {
-    submit(false);
+  if (page === 'arena') {
+    if (!arenaBatch.length && !busy) runArena();
+  } else if (page === 'steps') {
+    if (stepRun) { updateStepAnswer(); renderSteps(); }
+    else if (!busy) runStepDemo(false);
+  } else if (page === 'results') {
+    renderResults();
   }
   window.scrollTo(0, 0);
 }
 
 function help() {
-  modal('AddFormer 实验室原理与 2 分钟答辩路线',
-    '<h3>1. 这个实验在研究什么？</h3><p>我们训练了 11 组（A–K）只有 4 层、4 个注意力头的微型 Transformer。所有模型在训练时<b>只学过 1 到 6 位加法</b>，用来测试两个问题：① 它真的学会了“对齐数位与进位”的算法吗？② 只靠改变写法和位置编码，能不能算对 20 位数？</p>' +
-    '<h3>2. 最推荐的 2 分钟现场演示顺序</h3>' +
-    '<p><b>① 默认题 35847 + 27635（J 组）：</b>停在第 1 步，用连线图展示模型怎么跳过前面所有数字、一眼盯住两个加数的个位「7」和「5」，算出个位「2」。</p>' +
-    '<p><b>② ✂ 现场做“蒙眼实验”：</b>切到<b>第 3 层第 4 号头</b>，点击左侧个位「5」并点黄色的<b>「✂ 蒙住 5」</b>按钮，模型看不到 5 后立刻改口算成 <b>7</b>（按 7+0=7 算）！直接证明这个注意力头真的在搬运个位数字。</p>' +
-    '<p><b>③ 切到「模型同屏打擂台」试“连续进位 199999+100001”与“十二位/二十位外推”：</b>普通正序 A 组算错成 309000，二十位只有 <b>J 组（数位对齐 + 随机缩放）</b>还能保持高准确率。</p>' +
-    '<h3>3. 运行与核验说明</h3><p>所有 33 个模型权重都在你的浏览器本地通过 WASM/CPU 实时推理，零联网。结果与 PyTorch 原始权重逐题核对一致。</p>');
+  modal('2 分钟答辩演示指南（不讲公式版）',
+    '<h3>一、按顺序点这 4 下就够了</h3>' +
+    '<p><b>1. 首页默认 12 位外推题：</b>直接说“所有模型只学过 1–6 位加法”，现场指着屏幕展示 A、B、D 都算错了，只有 <b>J 组（数位对齐 + 随机缩放）</b>全对。</p>' +
+    '<p><b>2. 点「6 位连环进位（199999+100001）」：</b>普通正序 A 组算错成 309000，把答案改成倒着写的 B 组立刻答对 300000。</p>' +
+    '<p><b>3. 点「15 位超长外推」或「20 位极限挑战」：</b>只有 J 组还在答对，体现随机缩放的突破效果；同时诚实说明 20 位三次种子有波动。</p>' +
+    '<p><b>4. 切到「实验数据与结论」：</b>展示 A → B → D → J 的曲线跃迁和 903,300 条核验数据，证明结论不是挑个别题目凑出来的。</p>' +
+    '<h3>二、老师如果追问原理，用这 3 句大白话答</h3>' +
+    '<div class="qa-box"><strong>问：为什么不从左往右算？</strong><span>答：人算竖式也是先算个位再处理进位。A 组从左往右得在没看到低位时先猜高位，连环进位很容易错。</span></div>' +
+    '<div class="qa-box"><strong>问：为什么只学 6 位能算到 20 位？</strong><span>答：两招——先给同列数字贴相同的位标（对齐），再在训练时随机拉宽刻度间距（1×–5×），让它提前适应更长的跨度。</span></div>' +
+    '<div class="qa-box"><strong>问：这个网页需要联网或调用大模型吗？</strong><span>答：完全不用。33 个小型模型权重都在本地 weights 文件夹里，浏览器直接离线实时计算。</span></div>');
 }
 
 function config() {
   modal('切换训练随机种子',
-    '<p>同一组方案用三个不同随机种子（1214 / 1215 / 1216）从头训练了三次。切换后会在本机重新加载对应权重并计算。</p>' +
+    '<p>每组方案都用三个不同随机种子（1214 / 1215 / 1216）从头训练了三次。切换后会用对应种子重新进行本地推理（尤其可以观察 20 位题的稳定性波动）。</p>' +
     '<div class="metric-tabs">' + seeds.map(s => '<button type="button" data-seed="' + s + '" class="' + (seed === s ? 'active' : '') + '">种子 ' + s + '</button>').join('') + '</div>' +
-    '<h3>' + models[$('model').value][0] + '</h3><p>' + models[$('model').value][1] + '</p>');
+    '<p class="muted">当前所在种子：<b>' + seed + '</b>。切换后会自动刷新当前页面结果。</p>');
 }
 
 const actions = {
@@ -1096,13 +872,17 @@ const actions = {
   config,
   close: closeModal,
   play,
-  prev: () => jump(step - 1),
-  next: () => jump(step + 1),
+  prev: () => jump(stepIdx - 1),
+  next: () => jump(stepIdx + 1),
   speed: () => { speed = speed === 1 ? 2 : speed === 2 ? .5 : 1; one('[data-act=speed]').textContent = speed + '×'; },
-  random: () => { setPair(randomInt(5), randomInt(5)); submit(true); },
-  besthead: () => { if (run) findBestHead(run, step - 1); },
-  mask: toggleMask,
-  qkv: showQkvModal,
+  random12: () => {
+    const a = randomInt(12), b = randomInt(12);
+    $('aa').value = a;
+    $('ab').value = b;
+    activePreset = '';
+    syncPresetHighlight('data-apreset', '');
+    runArena();
+  },
   async full() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -1115,72 +895,83 @@ document.onfullscreenchange = () => {
   one('[data-act=full]').innerHTML = icon(document.fullscreenElement ? 'Minimize' : 'Maximize');
 };
 
-const PRESETS = {
-  default: ['35847', '27635'],
-  chain: ['199999', '100001'],
-  long12: ['384729104856', '619283746519'],
-  long20: ['12345678901234567890', '98765432109876543210'],
-};
-
 document.addEventListener('click', e => {
   if (e.target === $('shade')) { closeModal(); return; }
-  const arcTok = e.target.closest('.arc-token');
-  if (arcTok && run && !busy) {
-    pause();
-    source = +arcTok.dataset.src;
-    trial = null;
-    render();
-    return;
-  }
   const btn = e.target.closest('button');
   if (!btn || btn.disabled) return;
   const d = btn.dataset;
+
   if (d.act && actions[d.act]) actions[d.act]();
-  if (d.preset && PRESETS[d.preset]) { setPair(...PRESETS[d.preset]); submit(true); }
-  if (d.cpreset && PRESETS[d.cpreset]) { $('ca').value = PRESETS[d.cpreset][0]; $('cb').value = PRESETS[d.cpreset][1]; compare(); }
+
+  if (d.apreset && PRESETS[d.apreset]) {
+    activePreset = d.apreset;
+    $('aa').value = PRESETS[d.apreset][0];
+    $('ab').value = PRESETS[d.apreset][1];
+    syncPresetHighlight('data-apreset', activePreset);
+    runArena();
+  }
+
+  if (d.spreset && PRESETS[d.spreset]) {
+    $('sa').value = PRESETS[d.spreset][0];
+    $('sb').value = PRESETS[d.spreset][1];
+    runStepDemo(true);
+  }
+
   if (d.step) jump(+d.step);
-  if (d.layer !== undefined && run) { pause(); layer = +d.layer; trial = null; chooseDefaultSource(run, step - 1); render(); }
-  if (d.head !== undefined && run) { pause(); head = +d.head; trial = null; chooseDefaultSource(run, step - 1); render(); }
-  if (d.sub && run) { subview = d.sub; renderDrawer(run, step - 1, getIdsForStep(run, step - 1), (trial || run.steps[step - 1]).att[4 * layer + head]); }
+
+  if (d.switch && !busy) {
+    const found = arenaBatch.find(r => r.m === d.switch);
+    if (found) {
+      stepRun = found;
+      $('sa').value = found.a;
+      $('sb').value = found.b;
+      $('sModel').value = found.m;
+      $('sBadge').textContent = found.m;
+      stepEditing = false;
+      stepIdx = 1;
+      location.hash = 'steps';
+    }
+  }
+
   if (d.seed && !busy) {
     seed = +d.seed;
     $('seedText').textContent = '种子 ' + seed;
     closeModal();
-    inputs();
-    if (page === 'compare') {
-      const p = read($('ca'), $('cb'));
-      if (p) comparePair = p;
-      comparePage($('range').value);
-    } else submit(false);
+    if (page === 'arena') runArena();
+    else if (page === 'steps') runStepDemo(false);
+    else renderResults();
   }
-  if (d.switch && !busy) {
-    run = batchResults.find(r => r.m === d.switch);
-    $('model').value = run.m;
-    setPair(run.a, run.b);
-    editing = false;
-    trial = null;
-    step = 1;
-    chooseDefaultSource(run, 0);
-    showAnswer();
-    location.hash = 'lab';
-  }
+
   if (d.metric) {
     metric = d.metric;
-    selected = metric === 'extra' ? ['D', 'F', 'J', 'K'] : metric === 'carry' ? ['A', 'B'] : metric === 'trace' ? ['A', 'B', 'D', 'J'] : ['D', 'G', 'H', 'J'];
-    researchPage();
+    selected = metric === 'extra' ? ['D', 'F', 'J', 'K']
+      : metric === 'carry' ? ['A', 'B']
+        : metric === 'trace' ? ['A', 'B', 'D', 'J']
+          : ['A', 'B', 'D', 'J'];
+    renderResults();
   }
+
   if (d.legend) {
-    if (selected.includes(d.legend) && selected.length === 1) { toast('请至少保留一个模型'); return; }
+    if (selected.includes(d.legend) && selected.length === 1) {
+      toast('请至少保留一个模型');
+      return;
+    }
     selected = selected.includes(d.legend) ? selected.filter(m => m !== d.legend) : selected.concat(d.legend);
-    researchPage();
+    renderResults();
   }
 });
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('shade').hidden) { closeModal(); return; }
-  if (page !== 'lab' || !$('shade').hidden || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); jump(step + (e.key === 'ArrowLeft' ? -1 : 1)); }
-  if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); play(); }
+  if (page !== 'steps' || !$('shade').hidden || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    jump(stepIdx + (e.key === 'ArrowLeft' ? -1 : 1));
+  }
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+    e.preventDefault();
+    play();
+  }
 });
 
 window.onhashchange = navigate;
