@@ -73,6 +73,10 @@ $py = '.\.venv\Scripts\python.exe'
 
 ## 许可
 
-本项目的原创代码、文档、实验结果和模型权重采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)。该许可允许未被排除的用户商用、修改和分发，排除 Anthropic 及第 2 条定义的其他主体。再分发时须保留许可声明和排除条款。
+本项目按材料分别授权，详见[许可范围与署名示例](LICENSE-DOCS.md)。
+
+五篇原创研究文档及配套研究图表采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans)。分享时请署名、标明来源和改动，仅限非商业性使用，分享改编作品时须遵守相同方式共享条款。
+
+原创代码、模型权重、离线实验室、实验数据文件及其余原创说明采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE)。该许可允许未被排除的用户商用、修改和分发，排除 Anthropic 及第 2 条定义的其他主体。再分发时须保留许可声明和排除条款。
 
 单独分发离线实验室时，请保留 [web/LICENSE](web/LICENSE) 和 [Lucide 图标许可](web/lucide-LICENSE.txt)。其他第三方材料仍遵循各自的许可。
